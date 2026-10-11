@@ -23,7 +23,21 @@ type Callbacks struct {
 type Collector interface {
 	Start()
 	Stop()
+	// Status — снимок состояния для /api/health.
+	Status() Status
 }
+
+// Status — состояние источника ЧСС-данных.
+type Status struct {
+	// SticksOpen — число живых сессий стиков (0 — приём не работает).
+	SticksOpen int
+	// LastDataAt — время последнего принятого HR-пакета
+	// (zero — данных ещё не было; датчики могли просто не включаться).
+	LastDataAt time.Time
+}
+
+// Healthy —true, если есть хотя бы одна живая сессия стика.
+func (s Status) Healthy() bool { return s.SticksOpen > 0 }
 
 // UpsertSensor создаёт запись датчика, если её ещё нет.
 func UpsertSensor(d *sql.DB, deviceID int) {

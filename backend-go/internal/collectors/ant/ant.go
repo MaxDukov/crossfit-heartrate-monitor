@@ -12,6 +12,7 @@ import (
 	"database/sql"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	openant "github.com/maxdukov/openant-go/ant"
@@ -20,6 +21,11 @@ import (
 
 	"github.com/maxdukov/cf/backend-go/internal/collectors"
 )
+
+// silenceThreshold — тишина дольше этого интервала при живых сессиях
+// считается сбоем приёма: громкий ERROR + рестарт сессий (HR-пояс шлёт
+// ~1 раз/сек, так что 5 минут молчания — гарантированно не норма).
+const silenceThreshold = 5 * time.Minute
 
 // Collector — фоновый ANT+-коллектор (один или несколько USB-стиков).
 type Collector struct {
@@ -33,6 +39,12 @@ type Collector struct {
 	stickLister func() []openant.StickInfo
 	stickOpener func(openant.StickInfo) (*easy.Node, error)
 	tick        time.Duration // интервал опроса списка стиков
+
+	// Диагностика молчания приёма: отражает Health (ant_last_data_at),
+	// один раз на эпизод молчания поднимает ERROR и перезапускает сессии.
+	lastDataAt     atomic.Int64 // unix nanos; 0 — данных не было
+	silenceAlerted atomic.Bool
+	silence        time.Duration
 
 	// mu защищает knownIDs, dedups и sessions.
 	mu       sync.Mutex
@@ -63,18 +75,21 @@ func New(d *sql.DB, maxSensors int, cb collectors.Callbacks) *Collector {
 	return newCollector(d, maxSensors, cb,
 		openant.Sticks,
 		func(info openant.StickInfo) (*easy.Node, error) { return easy.NewStick(info) },
-		10*time.Second)
+		10*time.Second, silenceThreshold)
 }
 
 func newCollector(d *sql.DB, maxSensors int, cb collectors.Callbacks,
 	stickLister func() []openant.StickInfo,
 	stickOpener func(openant.StickInfo) (*easy.Node, error),
-	tick time.Duration) *Collector {
+	tick time.Duration, silence time.Duration) *Collector {
 	if maxSensors <= 0 {
 		maxSensors = 8
 	}
 	if tick <= 0 {
 		tick = 10 * time.Second
+	}
+	if silence <= 0 {
+		silence = silenceThreshold
 	}
 	return &Collector{
 		db:          d,
@@ -83,6 +98,7 @@ func newCollector(d *sql.DB, maxSensors int, cb collectors.Callbacks,
 		stickLister: stickLister,
 		stickOpener: stickOpener,
 		tick:        tick,
+		silence:     silence,
 		knownIDs:    make(map[int]bool),
 		dedups:      make(map[int]*dedupEntry),
 		sessions:    make(map[string]*stickSession),
@@ -104,7 +120,8 @@ func (c *Collector) Stop() {
 	slog.Info("ANT+ collector stopped")
 }
 
-// run — supervisor: сверяет список стиков с активными сессиями.
+// run — supervisor: сверяет список стиков с активными сессиями,
+// следит за молчанием приёма.
 func (c *Collector) run() {
 	defer close(c.done)
 	ticker := time.NewTicker(c.tick)
@@ -118,6 +135,7 @@ func (c *Collector) run() {
 			return
 		case <-ticker.C:
 			c.reconcileSticks()
+			c.checkSilence()
 		}
 	}
 }
@@ -174,6 +192,7 @@ func (c *Collector) startStickLocked(key string, info openant.StickInfo) *stickS
 	return sess
 }
 
+// stopAllSessions останавливает все сессии (используется Stop()).
 func (c *Collector) stopAllSessions() {
 	c.mu.Lock()
 	dones := make([]chan struct{}, 0, len(c.sessions))
@@ -186,6 +205,71 @@ func (c *Collector) stopAllSessions() {
 	for _, done := range dones {
 		<-done // Stop() возвращает управление только после полной остановки
 	}
+}
+
+// checkSilence — детектор «стик есть, сессии живы, данных нет»: при
+// молчании дольше silence один раз за эпизод поднимает ERROR и
+// перезапускает все сессии (следующий тик reconcile откроет заново).
+// Если данных не было вообще (lastDataAt == 0) — датчики могли просто
+// не включаться, тревога не поднимается.
+func (c *Collector) checkSilence() {
+	c.mu.Lock()
+	open := 0
+	for _, sess := range c.sessions {
+		select {
+		case <-sess.done:
+		default:
+			open++
+		}
+	}
+	c.mu.Unlock()
+	if open == 0 {
+		return
+	}
+
+	nanos := c.lastDataAt.Load()
+	if nanos == 0 { // 0 = данных не было; time.Unix(0,0) — это 1970 год, не zero-time
+		return
+	}
+	silent := time.Since(time.Unix(0, nanos))
+	if silent < c.silence {
+		return
+	}
+	if !c.silenceAlerted.CompareAndSwap(false, true) {
+		return // уже алертнули и перезапустили в этом эпизоде
+	}
+
+	slog.Error("ANT+ data silence detected",
+		"since_last_data", silent.Truncate(time.Second).String(),
+		"open_sticks", open,
+		"action", "restarting stick sessions")
+
+	c.mu.Lock()
+	for key, sess := range c.sessions {
+		slog.Warn("stick session restart due to inactivity", "stick", key)
+		delete(c.sessions, key)
+		sess.cancel()
+	}
+	c.mu.Unlock()
+}
+
+// Status — снимок состояния приёма для /api/health.
+func (c *Collector) Status() collectors.Status {
+	c.mu.Lock()
+	open := 0
+	for _, sess := range c.sessions {
+		select {
+		case <-sess.done:
+		default:
+			open++
+		}
+	}
+	c.mu.Unlock()
+	st := collectors.Status{SticksOpen: open}
+	if nanos := c.lastDataAt.Load(); nanos != 0 {
+		st.LastDataAt = time.Unix(0, nanos)
+	}
+	return st
 }
 
 // stickSession — один жизненный цикл Node: подключение, каналы, диспетчер.
@@ -237,6 +321,8 @@ func (c *Collector) setupChannels(node *easy.Node) error {
 			if deviceID == 0 {
 				return
 			}
+			c.markDataReceived()
+
 			c.mu.Lock()
 			isNew := !c.knownIDs[deviceID]
 			c.knownIDs[deviceID] = true
@@ -262,6 +348,7 @@ func (c *Collector) setupChannels(node *easy.Node) error {
 			if hrVal == 0 {
 				return
 			}
+			c.markDataReceived()
 
 			c.mu.Lock()
 			st := c.dedups[hr.DeviceID]
@@ -283,4 +370,12 @@ func (c *Collector) setupChannels(node *easy.Node) error {
 		}
 	}
 	return nil
+}
+
+// markDataReceived фиксирует факт приёма и закрывает эпизод молчания.
+func (c *Collector) markDataReceived() {
+	c.lastDataAt.Store(time.Now().UnixNano())
+	if c.silenceAlerted.CompareAndSwap(true, false) {
+		slog.Info("ANT+ data resumed after silence")
+	}
 }

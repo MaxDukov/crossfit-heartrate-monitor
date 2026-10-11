@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
 import type { Movement } from "../../types";
-import { THEME_LABELS, THEME_ICONS, FORMAT_LABELS, LEVEL_LABELS } from "../../types";
+import { THEME_LABELS, THEME_ICONS, FORMAT_LABELS, LEVEL_LABELS, INTENSITY_LABELS } from "../../types";
+import ExercisePicker from "./ExercisePicker";
 
 interface Row {
   movement_key: string;
@@ -12,6 +13,13 @@ interface Row {
 }
 
 const EMPTY_ROW: Row = { movement_key: "", movement_name: "", reps: "", weight_male: "", weight_female: "" };
+
+const chip = (active: boolean) =>
+  `px-2.5 py-1 rounded text-xs transition-colors ${
+    active
+      ? "bg-emerald-600 text-white font-medium"
+      : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+  }`;
 
 // Конструктор тренировки — Экран 4 draft1.MD.
 // editTemplateId: режим правки существующего шаблона из библиотеки.
@@ -35,6 +43,7 @@ export default function Constructor({
   const [saved, setSaved] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [level, setLevel] = useState("intermediate");
+  const [pickerRow, setPickerRow] = useState<number | null>(null);
 
   useEffect(() => {
     api.movements.list().then(setMovements).catch(() => setMovements([]));
@@ -129,19 +138,28 @@ export default function Constructor({
           : "Соберите тренировку по протоколу: система проверит инвентарь, баланс паттернов и стимул. Сохранённая тренировка попадает в библиотеку и доступна для назначения на слоты."}
       </p>
 
-      <div className="grid grid-cols-4 gap-3 mb-4">
-        <label className="block">
-          <span className="text-xs text-slate-500 dark:text-slate-400">Протокол</span>
-          <select
-            className="mt-1 w-full bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded px-2 py-2 text-sm text-slate-900 dark:text-white"
-            value={format}
-            onChange={(e) => setFormat(e.target.value)}
-          >
-            {Object.entries(FORMAT_LABELS).map(([id, label]) => (
-              <option key={id} value={id}>{label}</option>
+      <div className="mb-4">
+        <span className="text-xs text-slate-500 dark:text-slate-400">Протокол</span>
+        <div className="flex gap-1.5 mt-1 flex-wrap">
+          {Object.entries(FORMAT_LABELS).map(([id, label]) => (
+            <button key={id} className={chip(format === id)} onClick={() => setFormat(id)}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3 mb-4">
+        <div>
+          <span className="text-xs text-slate-500 dark:text-slate-400">Интенсивность</span>
+          <div className="flex gap-1.5 mt-1">
+            {Object.entries(INTENSITY_LABELS).map(([id, label]) => (
+              <button key={id} className={chip(intensity === id)} onClick={() => setIntensity(id)}>
+                {label}
+              </button>
             ))}
-          </select>
-        </label>
+          </div>
+        </div>
         <label className="block">
           <span className="text-xs text-slate-500 dark:text-slate-400">Длительность, мин</span>
           <input
@@ -153,39 +171,24 @@ export default function Constructor({
             onChange={(e) => setDuration(Number(e.target.value) || 15)}
           />
         </label>
-        <label className="block">
-          <span className="text-xs text-slate-500 dark:text-slate-400">Интенсивность</span>
-          <select
-            className="mt-1 w-full bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded px-2 py-2 text-sm text-slate-900 dark:text-white"
-            value={intensity}
-            onChange={(e) => setIntensity(e.target.value)}
-          >
-            <option value="low">Низкая</option>
-            <option value="medium">Средняя</option>
-            <option value="high">Высокая</option>
-          </select>
-        </label>
-        <label className="block">
-          <span className="text-xs text-slate-500 dark:text-slate-400">Имя (необязательно)</span>
-          <input
-            className="mt-1 w-full bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded px-2 py-2 text-sm text-slate-900 dark:text-white"
-            placeholder="авто: протокол · тема"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-        </label>
       </div>
+
+      <label className="block mb-6">
+        <span className="text-xs text-slate-500 dark:text-slate-400">Имя (необязательно)</span>
+        <input
+          className="mt-1 w-full bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded px-2 py-2 text-sm text-slate-900 dark:text-white"
+          placeholder="авто: протокол · тема"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+      </label>
 
       <div className="grid grid-cols-4 gap-2 mb-6">
         {Object.keys(THEME_LABELS).map((t) => (
           <button
             key={t}
             onClick={() => setTheme(t)}
-            className={`rounded-lg px-2 py-2 text-xs font-medium transition-colors ${
-              theme === t
-                ? "bg-emerald-600 text-white"
-                : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
-            }`}
+            className={chip(theme === t)}
           >
             {THEME_ICONS[t]} {THEME_LABELS[t]}
           </button>
@@ -207,13 +210,20 @@ export default function Constructor({
         <div className="space-y-2">
           {rows.map((r, i) => (
             <div key={i} className="relative flex gap-2">
-              <div className="flex-1 relative">
+              <div className="flex-1 relative flex gap-1.5">
                 <input
-                  className="w-full bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded px-3 py-2 text-sm text-slate-900 dark:text-white"
+                  className="flex-1 min-w-0 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded px-3 py-2 text-sm text-slate-900 dark:text-white"
                   placeholder="Упражнение (начните вводить)"
                   value={r.movement_name}
                   onChange={(e) => setRow(i, { movement_name: e.target.value, movement_key: "" })}
                 />
+                <button
+                  className="whitespace-nowrap text-xs border border-slate-300 dark:border-slate-700 rounded px-2 text-slate-500 dark:text-slate-300 hover:border-emerald-400 dark:hover:border-emerald-500/50 transition-colors"
+                  onClick={() => setPickerRow(i)}
+                  title="Выбрать из каталога с фильтрами"
+                >
+                  Каталог…
+                </button>
                 {r.movement_name && !r.movement_key && suggestions(r).length > 0 && (
                   <div className="absolute z-10 left-0 right-0 mt-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded shadow-lg overflow-hidden">
                     {suggestions(r).map((m) => (
@@ -344,6 +354,17 @@ export default function Constructor({
           </select>
         </span>
       </div>
+
+      {pickerRow != null && (
+        <ExercisePicker
+          movements={movements}
+          onClose={() => setPickerRow(null)}
+          onPick={(m) => {
+            setRow(pickerRow, { movement_key: m.key, movement_name: m.name });
+            setPickerRow(null);
+          }}
+        />
+      )}
     </div>
   );
 }

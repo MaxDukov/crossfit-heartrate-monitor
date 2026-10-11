@@ -20,11 +20,25 @@ import (
 
 // testServer — изолированный роутер с временной БД.
 type testServer struct {
-	r chi.Router
-	d *sql.DB
+	r   chi.Router
+	d   *sql.DB
+	app *App
 }
 
 func newTestServer(t *testing.T) *testServer {
+	return newTestServerMode(t, true)
+}
+
+// newTestServerAntMode — сервер в ant-режиме (StartCollector уже вызван,
+// collector остановится по завершении теста).
+func newTestServerAntMode(t *testing.T) *testServer {
+	ts := newTestServerMode(t, false)
+	ts.app.StartCollector()
+	t.Cleanup(ts.app.StopCollector)
+	return ts
+}
+
+func newTestServerMode(t *testing.T, devMode bool) *testServer {
 	t.Helper()
 	d, err := db.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
@@ -39,8 +53,8 @@ func newTestServer(t *testing.T) *testServer {
 	}
 	hub := ws.NewHub()
 	hr := services.NewHRProcessor(d, hub)
-	app := NewApp(appconfig.Config{DevMode: true}, d, hub, hr)
-	return &testServer{r: NewRouter(app, ""), d: d}
+	app := NewApp(appconfig.Config{DevMode: devMode}, d, hub, hr)
+	return &testServer{r: NewRouter(app, ""), d: d, app: app}
 }
 
 func (ts *testServer) close() {}

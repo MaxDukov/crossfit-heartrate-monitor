@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/maxdukov/cf/backend-go/internal/collectors"
 	"github.com/maxdukov/cf/backend-go/internal/services"
 )
 
@@ -231,11 +232,15 @@ func (a *App) wodToJSON(w http.ResponseWriter, wodID string) map[string]any {
 
 // ── Библиотека шаблонов (Экраны 3–5 draft1.MD) ────────────────
 
-// ListWodTemplates: GET /api/wods/templates?theme=&search=&limit=50&include_archived=1.
+// ListWodTemplates: GET /api/wods/templates?theme=&search=&format=&intensity=&modality=&limit=50&include_archived=1.
+// modality — фильтр по модальности хотя бы одного движения шаблона.
 // По умолчанию архивные шаблоны скрыты.
 func (a *App) ListWodTemplates(w http.ResponseWriter, r *http.Request) {
 	theme := r.URL.Query().Get("theme")
 	search := r.URL.Query().Get("search")
+	format := r.URL.Query().Get("format")
+	intensity := r.URL.Query().Get("intensity")
+	modality := r.URL.Query().Get("modality")
 	limit := intQueryParam(r, "limit", 50)
 	if limit <= 0 || limit > 500 {
 		limit = 50
@@ -250,6 +255,19 @@ func (a *App) ListWodTemplates(w http.ResponseWriter, r *http.Request) {
 	if search != "" {
 		where += " AND name LIKE ?"
 		args = append(args, "%"+search+"%")
+	}
+	if format != "" {
+		where += " AND format = ?"
+		args = append(args, format)
+	}
+	if intensity != "" {
+		where += " AND intensity = ?"
+		args = append(args, intensity)
+	}
+	if modality != "" {
+		where += " AND EXISTS (SELECT 1 FROM wod_template_movements wm JOIN movements m ON m.key = wm.movement_key" +
+			" WHERE wm.template_id = t.id AND m.modality = ?)"
+		args = append(args, modality)
 	}
 	if r.URL.Query().Get("include_archived") != "1" {
 		where += " AND COALESCE(t.archived, 0) = 0"
@@ -591,13 +609,34 @@ func (a *App) SetMode(w http.ResponseWriter, r *http.Request) {
 
 // ── Health ────────────────────────────────────────────────────
 
-// Health: GET /api/health — проверка бэкенда и БД.
+// Health: GET /api/health — проверка бэкенда, БД и ANT-приёма.
 func (a *App) Health(w http.ResponseWriter, r *http.Request) {
 	if err := a.DB.Ping(); err != nil {
 		writeJSON(w, 503, map[string]string{"status": "error", "detail": "database unavailable"})
 		return
 	}
-	writeJSON(w, 200, map[string]string{"status": "ok"})
+	resp := map[string]any{"status": "ok"}
+	if a.Mode() != "ant" {
+		resp["ant_stick"] = "off"
+		writeJSON(w, 200, resp)
+		return
+	}
+
+	st := collectors.Status{}
+	if c := a.currentCollector(); c != nil {
+		st = c.Status()
+	}
+	if st.Healthy() {
+		resp["ant_stick"] = "ok"
+	} else {
+		// Громкий сигнал: стиков нет/не открылись — приёма данных не будет.
+		resp["ant_stick"] = "fail"
+	}
+	resp["ant_sticks"] = st.SticksOpen
+	if !st.LastDataAt.IsZero() {
+		resp["ant_last_data_at"] = st.LastDataAt.UTC().Format(time.RFC3339Nano)
+	}
+	writeJSON(w, 200, resp)
 }
 
 // DBStats exposes sql.DB pool counters; used to detect connection leaks.

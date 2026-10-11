@@ -1,50 +1,21 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect } from "react";
+import { formatStopwatch, useStopwatch } from "../lib/useStopwatch";
 
 interface WorkoutTimerProps {
   format: string;
   durationMin: number;
+  wodId?: string;
 }
 
-function formatTime(sec: number): string {
-  const m = Math.floor(Math.abs(sec) / 60);
-  const s = Math.abs(sec) % 60;
-  return `${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
-}
-
-export default function WorkoutTimer({ format, durationMin }: WorkoutTimerProps) {
-  const isCountdown = ["amrap", "chipper", "tabata"].includes(format);
-  const totalSec = durationMin * 60;
-
-  const [elapsed, setElapsed] = useState(0);
-  const [running, setRunning] = useState(false);
-  const intervalRef = useRef<number | null>(null);
+// Таймер тренировки: старт с 0, счёт вверх.
+// Управление: Enter или кнопка (Старт → Стоп → Сброс).
+// Новый WoD (смена wodId) сбрасывает таймер.
+export default function WorkoutTimer({ format, durationMin, wodId }: WorkoutTimerProps) {
+  const { phase, elapsed, start, stop, reset } = useStopwatch();
 
   useEffect(() => {
-    if (running) {
-      intervalRef.current = window.setInterval(() => {
-        setElapsed((e) => {
-          if (isCountdown && e + 1 >= totalSec) {
-            setRunning(false);
-            return totalSec;
-          }
-          return e + 1;
-        });
-      }, 1000);
-    } else if (intervalRef.current) {
-      clearInterval(intervalRef.current);
-    }
-    return () => {
-      if (intervalRef.current) clearInterval(intervalRef.current);
-    };
-  }, [running, isCountdown, totalSec]);
-
-  const reset = () => {
-    setRunning(false);
-    setElapsed(0);
-  };
-
-  const displaySec = isCountdown ? totalSec - elapsed : elapsed;
-  const isFinished = isCountdown && elapsed >= totalSec;
+    reset();
+  }, [wodId, reset]);
 
   // EMOM minute indicator
   const emomMinute = format === "emom" ? Math.floor(elapsed / 60) + 1 : 0;
@@ -57,13 +28,19 @@ export default function WorkoutTimer({ format, durationMin }: WorkoutTimerProps)
   const tabataPhase =
     format === "tabata" ? (elapsed % 30 < 20 ? "work" : "rest") : "";
 
-  const timerColor = isFinished
-    ? "text-red-500"
-    : !running && elapsed === 0
-    ? "text-slate-400 dark:text-slate-300"
-    : isCountdown && totalSec - elapsed <= 10
-    ? "text-amber-500 dark:text-amber-400"
-    : "text-slate-900 dark:text-white";
+  const timerColor =
+    phase === "stopped"
+      ? "text-emerald-600 dark:text-emerald-400"
+      : phase === "idle"
+      ? "text-slate-400 dark:text-slate-300"
+      : "text-slate-900 dark:text-white";
+
+  const mainLabel =
+    phase === "idle" ? "Старт" : phase === "running" ? "Стоп" : "Сброс";
+
+  const mainAction = phase === "idle" ? start : phase === "running" ? stop : reset;
+
+  const showMeta = (tabataRound > 0 && tabataRound <= 8) || (emomMinute > 0 && emomMinute <= durationMin);
 
   return (
     <div className="flex items-center gap-4">
@@ -91,31 +68,39 @@ export default function WorkoutTimer({ format, durationMin }: WorkoutTimerProps)
               Минута {emomMinute}/{durationMin}
             </span>
           )}
+          {phase === "stopped" && !showMeta && (
+            <span className="text-xs text-emerald-600 dark:text-emerald-400">
+              Финальное время
+            </span>
+          )}
         </div>
         <div className={`font-mono font-bold tabular-nums leading-none ${timerColor}`}
              style={{ fontSize: "2.5rem" }}>
-          {formatTime(displaySec)}
+          {formatStopwatch(elapsed)}
         </div>
       </div>
 
       <div className="flex gap-2">
         <button
-          onClick={() => setRunning(!running)}
-          disabled={isFinished}
-          className={`px-4 py-2 rounded-lg font-medium text-sm transition-colors ${
-            running
-              ? "bg-amber-600 hover:bg-amber-500 text-white"
-              : "bg-green-600 hover:bg-green-500 text-white disabled:opacity-50"
+          onClick={mainAction}
+          className={`px-4 py-2 rounded-lg font-medium text-sm transition-colors text-white ${
+            phase === "idle"
+              ? "bg-green-600 hover:bg-green-500"
+              : phase === "running"
+              ? "bg-red-600 hover:bg-red-500"
+              : "bg-slate-500 hover:bg-slate-400"
           }`}
         >
-          {running ? "Пауза" : isFinished ? "Готово" : "Старт"}
+          {mainLabel}
         </button>
+        {phase === "running" && (
           <button
-          onClick={reset}
-          className="px-3 py-2 bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 rounded-lg font-medium text-sm text-slate-700 dark:text-slate-200 transition-colors"
-        >
-          Сброс
-        </button>
+            onClick={reset}
+            className="px-3 py-2 bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 rounded-lg font-medium text-sm text-slate-700 dark:text-slate-200 transition-colors"
+          >
+            Сброс
+          </button>
+        )}
       </div>
     </div>
   );

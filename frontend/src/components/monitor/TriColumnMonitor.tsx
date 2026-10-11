@@ -1,4 +1,5 @@
 import { useHrStore } from "../../lib/store";
+import { useActiveWod } from "../../lib/useActiveWod";
 import NewSensorAlert from "../NewSensorAlert";
 import TriColumnCard from "./TriColumnCard";
 import MainPanel from "./MainPanel";
@@ -8,6 +9,7 @@ import type { HrUpdate } from "../../types";
 export default function TriColumnMonitor() {
   const hrData = useHrStore((s) => s.hrData);
   const sensors = useHrStore((s) => s.sensors);
+  const wod = useActiveWod();
 
   const assignedDeviceIds = new Set(
     sensors.filter((s) => s.athlete_id).map((s) => s.device_id)
@@ -35,7 +37,7 @@ export default function TriColumnMonitor() {
       >
         <AthleteCol entries={left} medals={medals} stripeSide="right" />
 
-        <MainPanel variant="tri" entries={entries} />
+        <MainPanel variant="tri" entries={entries} wod={wod} />
 
         <AthleteCol entries={right} medals={medals} stripeSide="left" />
       </div>

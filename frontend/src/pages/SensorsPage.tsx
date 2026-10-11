@@ -4,6 +4,16 @@ import { api } from "../lib/api";
 
 type Tab = "detected" | "assigned";
 
+// Демо-датчики из seed-данных (id < 10) не показываем на экране настроек.
+const REAL_SENSOR_MIN_ID = 10;
+// Датчик считается online, если данные приходили не позже 10 секунд назад
+// (ANT+ пояса передают ~1 раз/сек).
+const ONLINE_THRESHOLD_MS = 10_000;
+
+const isOnline = (s: Sensor) =>
+  s.last_seen_at != null &&
+  Date.now() - new Date(s.last_seen_at).getTime() < ONLINE_THRESHOLD_MS;
+
 export default function SensorsPage() {
   const [sensors, setSensors] = useState<Sensor[]>([]);
   const [athletes, setAthletes] = useState<Athlete[]>([]);
@@ -12,11 +22,17 @@ export default function SensorsPage() {
 
   const load = useCallback(async () => {
     const [s, a] = await Promise.all([api.sensors.list(), api.athletes.list()]);
-    setSensors(s);
+    setSensors(s.filter((x) => x.device_id >= REAL_SENSOR_MIN_ID));
     setAthletes(a);
   }, []);
 
   useEffect(() => { load(); }, [load]);
+
+  // Периодическое обновление, чтобы метка online оставалась актуальной.
+  useEffect(() => {
+    const t = setInterval(load, ONLINE_THRESHOLD_MS);
+    return () => clearInterval(t);
+  }, [load]);
 
   const handleAssign = async (deviceId: number) => {
     const athleteId = assignMap[deviceId];
@@ -49,7 +65,11 @@ export default function SensorsPage() {
         )
     );
 
-  const detected = sensors.filter((s) => !s.ignored && !s.athlete_id);
+  // Во «Обнаруженных» показываем только датчики, которые передают прямо
+  // сейчас (last_seen < 10 c); остальное — накопленная история обнаружений.
+  const detected = sensors.filter(
+    (s) => !s.ignored && !s.athlete_id && isOnline(s)
+  );
   const assigned = sensors.filter((s) => !s.ignored && s.athlete_id);
   const ignored = sensors.filter((s) => s.ignored);
 
@@ -65,6 +85,9 @@ export default function SensorsPage() {
         <div className="text-sm text-slate-500 dark:text-slate-400">
           {s.last_hr != null ? `${s.last_hr} bpm` : "нет данных"}
           {s.battery_level != null && ` · Батарея: ${s.battery_level}%`}
+          {isOnline(s) && (
+            <span className="text-emerald-600 dark:text-emerald-400 font-medium"> · online</span>
+          )}
         </div>
       </div>
       <div className="flex items-center gap-2 shrink-0">
@@ -109,6 +132,9 @@ export default function SensorsPage() {
         <div className="text-sm text-slate-500 dark:text-slate-400">
           {s.last_hr != null ? `${s.last_hr} bpm` : "нет данных"}
           {s.battery_level != null && ` · Батарея: ${s.battery_level}%`}
+          {isOnline(s) && (
+            <span className="text-emerald-600 dark:text-emerald-400 font-medium"> · online</span>
+          )}
           {s.athlete_name && (
             <span className="text-emerald-600 dark:text-emerald-400 ml-2">
               → {s.athlete_name}
@@ -185,7 +211,8 @@ export default function SensorsPage() {
             {detected.map(renderDetected)}
             {detected.length === 0 && (
               <div className="text-slate-400 dark:text-slate-500 text-center py-12">
-                Нет свободных датчиков.
+                Нет активных датчиков. Включите пояс — он появится здесь
+                автоматически.
               </div>
             )}
 
