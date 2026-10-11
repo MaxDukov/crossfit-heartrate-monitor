@@ -63,6 +63,8 @@
 - Flask-прототип python-фронта: `web_app.py`, `hr.py`, корневой
   `requirements.txt` (flask/Werkzeug), `Dockerfile`, `templates/` —
   прод полностью на Go-бэкенде + React SPA
+- **Архивный FastAPI-бэкенд** (`backend/`, 26 файлов) — заменён Go-бэкендом
+  в 0.4.0; python в репо остался только в CLI-прототипе `ant_hr_monitor.py`
 
 ---
 
