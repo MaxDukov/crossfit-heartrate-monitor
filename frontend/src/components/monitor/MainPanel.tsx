@@ -23,7 +23,7 @@ export default function MainPanel({ variant, entries, wod }: Props) {
   const { phase, elapsed, reset, toggle } = useStopwatch();
   useEffect(() => {
     reset();
-  }, [wod?.id, reset]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [wod?.id, reset]);
 
   const mmss = formatStopwatch(elapsed);
 
