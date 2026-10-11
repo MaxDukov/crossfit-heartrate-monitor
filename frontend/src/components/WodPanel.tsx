@@ -103,6 +103,7 @@ export default function WodPanel() {
               <WorkoutTimer
                 format={wod.format}
                 durationMin={wod.duration_min}
+                wodId={wod.id}
               />
             </div>
           </div>

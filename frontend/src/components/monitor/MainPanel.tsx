@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import type { HrUpdate, Wod } from "../../types";
 import { FORMAT_LABELS } from "../../types";
+import { formatStopwatch, useStopwatch } from "../../lib/useStopwatch";
 
 interface Props {
   variant: "tri" | "split";
@@ -17,31 +18,30 @@ export default function MainPanel({ variant, entries, wod }: Props) {
 
   const triFont = variant === "tri";
 
-  const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
+  // Секундомер: Enter — старт с 0, счёт вверх; Enter — стоп (финальное
+  // время); Enter — сброс. Новый WoD — сброс.
+  const { phase, elapsed, reset } = useStopwatch();
   useEffect(() => {
-    if (!wod) return;
-    let s = (wod.duration_min || 0) * 60;
-    const tickFn = () => {
-      setSecondsLeft(s);
-      s = Math.max(0, s - 1);
-    };
-    const t0 = setTimeout(tickFn, 0);
-    const id = setInterval(tickFn, 1000);
-    return () => {
-      clearTimeout(t0);
-      clearInterval(id);
-    };
-  }, [wod?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+    reset();
+  }, [wod?.id, reset]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const mmss =
-    wod && secondsLeft !== null
-      ? `${Math.floor(secondsLeft / 60)}:${String(secondsLeft % 60).padStart(2, "0")}`
-      : wod
-      ? `${wod.duration_min}:00`
-      : "14:32";
+  const mmss = formatStopwatch(elapsed);
 
   const formatLabel = wod ? FORMAT_LABELS[wod.format] || wod.format : "AMRAP";
   const wodTitle = wod ? `${formatLabel} ${wod.duration_min}:00` : "AMRAP 20:00";
+
+  const timerColor =
+    phase === "running"
+      ? "#16A34A"
+      : phase === "stopped"
+      ? "#16A34A"
+      : "var(--mon-text-muted)";
+  const phaseHint =
+    phase === "idle"
+      ? "Enter — старт"
+      : phase === "running"
+      ? "Enter — стоп"
+      : "Финальное время · Enter — сброс";
 
   return (
     <div
@@ -106,14 +106,28 @@ export default function MainPanel({ variant, entries, wod }: Props) {
             ? "clamp(3.91rem, 10.75vw, 13.69rem)"
             : "clamp(3.45rem, 9.2vw, 11.5rem)",
           fontWeight: 800,
-          color: "#16A34A",
+          color: timerColor,
           lineHeight: 0.9,
           letterSpacing: "-0.04em",
-          textShadow: "0 0 60px rgba(22,163,74,0.2)",
+          textShadow: phase === "idle" ? "none" : "0 0 60px rgba(22,163,74,0.2)",
           width: "90%",
         }}
       >
         {mmss}
+      </div>
+
+      <div
+        style={{
+          fontSize: triFont
+            ? "clamp(0.8rem, 1.05vw, 1.15rem)"
+            : "clamp(0.72rem, 0.95vw, 1rem)",
+          fontWeight: 600,
+          letterSpacing: "0.18em",
+          textTransform: "uppercase",
+          color: "var(--mon-text-muted)",
+        }}
+      >
+        {phaseHint}
       </div>
 
       <table
