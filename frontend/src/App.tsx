@@ -6,10 +6,18 @@ import SettingsPage from "./pages/SettingsPage";
 import WodPage from "./pages/WodPage";
 import CycleDetailPage from "./pages/CycleDetailPage";
 import HistoryPage from "./pages/HistoryPage";
+import { useRemoteNav } from "./hooks/useRemoteNav";
+
+// Внутри Router: пультовые кнопки «Домой»/Back для kiosk.
+function RemoteNav() {
+  useRemoteNav();
+  return null;
+}
 
 export default function App() {
   return (
     <BrowserRouter>
+      <RemoteNav />
       <Routes>
         <Route element={<Layout />}>
           <Route path="/" element={<Dashboard />} />
