@@ -14,6 +14,71 @@ interface Row {
 
 const EMPTY_ROW: Row = { movement_key: "", movement_name: "", reps: "", weight_male: "", weight_female: "" };
 
+// ── Лесенка (ladder): восходящая / нисходящая / волна ──
+interface LadderCfg {
+  mode: "asc" | "desc" | "wave";
+  start: number;
+  peak: number;
+  step: number;
+  custom: string; // «10-8-6-4-2» — перекрывает start/peak/step
+  limit: "time" | "top";
+}
+
+const DEFAULT_LADDER: LadderCfg = { mode: "asc", start: 1, peak: 10, step: 1, custom: "", limit: "time" };
+
+const LADDER_NOTE_RE = /^Лесенка ([\d]+(?:[-,][\d]+)*)\s*(\(за время\)|\(до вершины\))?/;
+
+function parseScheme(s: string): number[] {
+  const nums = (s.match(/\d+/g) || []).map(Number).filter((n) => n >= 1 && n <= 999);
+  return nums.slice(0, 30);
+}
+
+function ladderSteps(l: LadderCfg): number[] {
+  if (l.custom.trim()) return parseScheme(l.custom);
+  const s = Math.max(1, l.step || 1);
+  const from = Math.max(1, l.start || 1);
+  const to = Math.max(1, l.peak || 1);
+  const out: number[] = [];
+  if (l.mode === "asc") {
+    for (let v = from; v <= to; v += s) out.push(v);
+  } else if (l.mode === "desc") {
+    for (let v = Math.max(from, to); v >= Math.min(from, to); v -= s) out.push(v);
+  } else {
+    for (let v = from; v <= to; v += s) out.push(v);
+    for (let v = to - s; v >= from; v -= s) out.push(v);
+  }
+  return out.slice(0, 30);
+}
+
+// Восстановление конфига лесенки из rounds_note существующего шаблона.
+function ladderFromNote(note: string): LadderCfg {
+  const m = LADDER_NOTE_RE.exec(note || "");
+  if (!m) return { ...DEFAULT_LADDER };
+  const steps = parseScheme(m[1]);
+  const limit = m[2] === "(до вершины)" ? "top" : "time";
+  const cfg: LadderCfg = { ...DEFAULT_LADDER, limit };
+  if (steps.length >= 2) {
+    const diff = steps[1] - steps[0];
+    const uniform = steps.every((v, i) => i === 0 || v - steps[i - 1] === diff);
+    const wave = steps.length >= 4 && steps.every((v, i) => v === steps[steps.length - 1 - i]);
+    if (wave) {
+      const mid = Math.floor((steps.length + 1) / 2) - 1;
+      const peak = Math.max(...steps);
+      const d = steps[Math.min(mid + 1, steps.length - 1)] - steps[mid];
+      cfg.mode = "wave"; cfg.start = steps[0]; cfg.peak = peak; cfg.step = Math.abs(d) || 1;
+    } else if (uniform && diff > 0) {
+      cfg.mode = "asc"; cfg.start = steps[0]; cfg.peak = steps[steps.length - 1]; cfg.step = diff;
+    } else if (uniform && diff < 0) {
+      cfg.mode = "desc"; cfg.start = steps[0]; cfg.peak = steps[steps.length - 1]; cfg.step = -diff;
+    } else {
+      cfg.custom = steps.join("-");
+    }
+  } else {
+    cfg.custom = steps.join("-");
+  }
+  return cfg;
+}
+
 const chip = (active: boolean) =>
   `px-2.5 py-1 rounded text-xs transition-colors ${
     active
@@ -44,6 +109,13 @@ export default function Constructor({
   const [busy, setBusy] = useState(false);
   const [level, setLevel] = useState("intermediate");
   const [pickerRow, setPickerRow] = useState<number | null>(null);
+  const [ladder, setLadder] = useState<LadderCfg>({ ...DEFAULT_LADDER });
+
+  const steps = format === "ladder" ? ladderSteps(ladder) : [];
+  const ladderNote =
+    steps.length >= 2
+      ? `Лесенка ${steps.join("-")} ${ladder.limit === "time" ? "(за время)" : "(до вершины)"}`
+      : "";
 
   useEffect(() => {
     api.movements.list().then(setMovements).catch(() => setMovements([]));
@@ -61,6 +133,7 @@ export default function Constructor({
         setIntensity(tpl.intensity);
         setTheme(tpl.theme);
         setDescription(tpl.description || "");
+        setLadder(ladderFromNote(tpl.movements[0]?.rounds_note || ""));
         const byKey = new Map(movs.map((m) => [m.key, m.name]));
         setRows(
           tpl.movements.map((m) => ({
@@ -92,6 +165,9 @@ export default function Constructor({
     setWarnings(null);
     setSaved(null);
     try {
+      if (format === "ladder" && steps.length < 2) {
+        throw new Error("Схема лесенки должна содержать минимум 2 ступени");
+      }
       const payload = {
         name: name || undefined,
         format,
@@ -103,9 +179,10 @@ export default function Constructor({
           .filter((r) => r.movement_key)
           .map((r) => ({
             movement_key: r.movement_key,
-            reps: r.reps ? Number(r.reps) : null,
+            reps: format === "ladder" ? null : r.reps ? Number(r.reps) : null,
             weight_male: r.weight_male ? Number(r.weight_male) : null,
             weight_female: r.weight_female ? Number(r.weight_female) : null,
+            rounds_note: format === "ladder" ? ladderNote : undefined,
           })),
       };
       if (editTemplateId) {
@@ -128,7 +205,7 @@ export default function Constructor({
   };
 
   const filled = rows.filter((r) => r.movement_key).length;
-  const canSubmit = filled > 0 && !busy;
+  const canSubmit = filled > 0 && !busy && (format !== "ladder" || steps.length >= 2);
 
   return (
     <div className="max-w-4xl mx-auto p-6">
@@ -195,6 +272,74 @@ export default function Constructor({
         ))}
       </div>
 
+      {format === "ladder" && (
+        <div className="mb-6 border border-emerald-300 dark:border-emerald-500/30 rounded-lg p-4 bg-emerald-50/50 dark:bg-emerald-950/20">
+          <div className="flex gap-6 flex-wrap mb-3">
+            <div>
+              <span className="text-xs text-slate-500 dark:text-slate-400">Направление</span>
+              <div className="flex gap-1.5 mt-1">
+                <button className={chip(ladder.mode === "asc")} onClick={() => setLadder({ ...ladder, mode: "asc" })}>▲ Вверх</button>
+                <button className={chip(ladder.mode === "desc")} onClick={() => setLadder({ ...ladder, mode: "desc" })}>▼ Вниз</button>
+                <button className={chip(ladder.mode === "wave")} onClick={() => setLadder({ ...ladder, mode: "wave" })}>◆ Волна</button>
+              </div>
+            </div>
+            <div>
+              <span className="text-xs text-slate-500 dark:text-slate-400">Ограничитель</span>
+              <div className="flex gap-1.5 mt-1">
+                <button className={chip(ladder.limit === "time")} onClick={() => setLadder({ ...ladder, limit: "time" })}>За время</button>
+                <button className={chip(ladder.limit === "top")} onClick={() => setLadder({ ...ladder, limit: "top" })}>До вершины</button>
+              </div>
+            </div>
+          </div>
+          <div className="flex gap-2 flex-wrap items-end mb-3">
+            <label className="block">
+              <span className="text-xs text-slate-500 dark:text-slate-400">Старт</span>
+              <input
+                type="number" min={1} className="w-16 mt-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded px-2 py-2 text-sm text-slate-900 dark:text-white"
+                value={ladder.start}
+                onChange={(e) => setLadder({ ...ladder, start: Number(e.target.value) || 1 })}
+              />
+            </label>
+            <label className="block">
+              <span className="text-xs text-slate-500 dark:text-slate-400">{ladder.mode === "desc" ? "Финиш" : "Вершина"}</span>
+              <input
+                type="number" min={1} className="w-16 mt-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded px-2 py-2 text-sm text-slate-900 dark:text-white"
+                value={ladder.peak}
+                onChange={(e) => setLadder({ ...ladder, peak: Number(e.target.value) || 1 })}
+              />
+            </label>
+            <label className="block">
+              <span className="text-xs text-slate-500 dark:text-slate-400">Шаг ±</span>
+              <input
+                type="number" min={1} className="w-16 mt-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded px-2 py-2 text-sm text-slate-900 dark:text-white"
+                value={ladder.step}
+                onChange={(e) => setLadder({ ...ladder, step: Number(e.target.value) || 1 })}
+              />
+            </label>
+            <label className="block flex-1 min-w-40">
+              <span className="text-xs text-slate-500 dark:text-slate-400">Свой ряд (перекрывает выше)</span>
+              <input
+                className="w-full mt-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded px-3 py-2 text-sm text-slate-900 dark:text-white"
+                placeholder="напр. 10-8-6-4-2 или 1,2,3,2,1"
+                value={ladder.custom}
+                onChange={(e) => setLadder({ ...ladder, custom: e.target.value })}
+              />
+            </label>
+          </div>
+          <div className="text-sm">
+            {steps.length >= 2 ? (
+              <span className="text-slate-600 dark:text-slate-300">
+                Схема: <b className="text-emerald-600 dark:text-emerald-400">{steps.join(" → ")}</b>
+                {" "}· всего {steps.reduce((a, b) => a + b, 0)} повт. на движение ·
+                каждый раунд — все упражнения с текущим числом повторов
+              </span>
+            ) : (
+              <span className="text-red-500">Задайте схему: минимум 2 ступени</span>
+            )}
+          </div>
+        </div>
+      )}
+
       <div className="mb-4">
         <div className="flex items-center justify-between mb-2">
           <span className="text-sm font-medium text-slate-700 dark:text-slate-300">
@@ -241,13 +386,15 @@ export default function Constructor({
                   </div>
                 )}
               </div>
-              <input
-                className="w-20 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded px-2 py-2 text-sm text-slate-900 dark:text-white"
-                placeholder="повт."
-                type="number"
-                value={r.reps}
-                onChange={(e) => setRow(i, { reps: e.target.value })}
-              />
+              {format !== "ladder" && (
+                <input
+                  className="w-20 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded px-2 py-2 text-sm text-slate-900 dark:text-white"
+                  placeholder="повт."
+                  type="number"
+                  value={r.reps}
+                  onChange={(e) => setRow(i, { reps: e.target.value })}
+                />
+              )}
               <input
                 className="w-24 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded px-2 py-2 text-sm text-slate-900 dark:text-white"
                 placeholder="кг М"
