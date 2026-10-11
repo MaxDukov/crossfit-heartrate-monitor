@@ -11,6 +11,7 @@ import {
 } from "../../types";
 
 const THEMES = Object.keys(THEME_LABELS);
+const THEMES_PER_ROW = 4;
 const CARDS_PER_ROW = 3;
 
 type FocusZone = "themes" | "cards";
@@ -73,13 +74,18 @@ export default function QuickPick() {
       if (zone === "themes") {
         if (e.key === "ArrowLeft") setThemeIdx((i) => Math.max(0, i - 1));
         if (e.key === "ArrowRight") setThemeIdx((i) => Math.min(THEMES.length - 1, i + 1));
+        if (e.key === "ArrowUp") setThemeIdx((i) => Math.max(0, i - THEMES_PER_ROW));
+        if (e.key === "ArrowDown") setThemeIdx((i) => Math.min(THEMES.length - 1, i + THEMES_PER_ROW));
         if (e.key === "Enter") confirmTheme(THEMES[themeIdx]);
       } else {
         if (!cards.length) return;
         const cols = Math.min(CARDS_PER_ROW, cards.length);
         if (e.key === "ArrowLeft") setCardIdx((i) => Math.max(0, i - 1));
         if (e.key === "ArrowRight") setCardIdx((i) => Math.min(cards.length - 1, i + 1));
-        if (e.key === "ArrowUp") setCardIdx((i) => Math.max(0, i - cols));
+        if (e.key === "ArrowUp") {
+          if (cardIdx < cols) { setZone("themes"); return; }
+          setCardIdx((i) => Math.max(0, i - cols));
+        }
         if (e.key === "ArrowDown") setCardIdx((i) => Math.min(cards.length - 1, i + cols));
         if (e.key === "Enter") confirmCard(cards[cardIdx]);
       }
