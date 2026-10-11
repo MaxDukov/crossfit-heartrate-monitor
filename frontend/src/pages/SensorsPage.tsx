@@ -65,7 +65,11 @@ export default function SensorsPage() {
         )
     );
 
-  const detected = sensors.filter((s) => !s.ignored && !s.athlete_id);
+  // Во «Обнаруженных» показываем только датчики, которые передают прямо
+  // сейчас (last_seen < 10 c); остальное — накопленная история обнаружений.
+  const detected = sensors.filter(
+    (s) => !s.ignored && !s.athlete_id && isOnline(s)
+  );
   const assigned = sensors.filter((s) => !s.ignored && s.athlete_id);
   const ignored = sensors.filter((s) => s.ignored);
 
@@ -207,7 +211,8 @@ export default function SensorsPage() {
             {detected.map(renderDetected)}
             {detected.length === 0 && (
               <div className="text-slate-400 dark:text-slate-500 text-center py-12">
-                Нет свободных датчиков.
+                Нет активных датчиков. Включите пояс — он появится здесь
+                автоматически.
               </div>
             )}
 
