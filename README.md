@@ -67,7 +67,6 @@ cf/
 │       ├── collectors/    # ant (ANT+ USB) | mock (CF_DEV_MODE=1)
 │       └── data/          # справочники (генерируются tools/gen_seed.py)
 ├── frontend/              # React SPA: монитор, /wod, история, аналитика, настройки
-├── backend/               # FastAPI-версия (архив, отстаёт от Go: 27/55 эндпоинтов)
 ├── ant_hr_monitor.py      # CLI-прототип (reference)
 ├── docker-compose.yml     # продакшн: backend-go + nginx-фронт
 └── docs/design/           # roadmap, анализ конкурентов, UI-макеты (docs/design/UI/README.md)
