@@ -31,7 +31,7 @@ ssh ma.dukov@192.168.0.73 'sudo -n systemctl restart cf-kiosk.service'
 Перед созданием PR **всегда** прогонять pylint и устранять найденные ошибки:
 
 ```
-pylint ant_hr_monitor.py hr.py web_app.py backend/app
+pylint ant_hr_monitor.py backend/app
 ```
 
 Конфигурация — `.pylintrc` в корне репозитория.

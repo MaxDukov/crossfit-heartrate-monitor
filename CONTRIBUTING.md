@@ -87,17 +87,16 @@ By participating in this project, you agree to maintain a respectful and inclusi
 ## Project Structure
 
 ```
-crossfit-hr-monitor/
-├── hr.py                 # Main application file
-├── requirements.txt      # Production dependencies
-├── requirements-dev.txt  # Development dependencies
-├── templates/           # HTML templates
-│   ├── index.html
-│   └── athletes.html
-├── static/             # Static files
-│   ├── css/
-│   └── js/
-└── tests/             # Test files
+crossfit-heartrate-monitor/
+├── backend-go/           # ★ актуальный бэкенд (Go) — см. backend-go/README.md
+│   ├── cmd/server/       # точка входа
+│   └── internal/         # handlers, services, db, collectors
+├── frontend/             # React SPA (Vite + TypeScript + Tailwind)
+├── backend/              # FastAPI-версия (архив, не деплоится)
+├── ant_hr_monitor.py     # CLI-прототип (reference)
+├── docker-compose.yml    # продакшн: backend-go + nginx-фронт
+├── docs/                 # design docs, roadmap, UI-макеты
+└── tests (в пакетах go)  # go test ./...
 ```
 
 ## Development Workflow
