@@ -20,7 +20,7 @@ export default function MainPanel({ variant, entries, wod }: Props) {
 
   // Секундомер: Enter — старт с 0, счёт вверх; Enter — стоп (финальное
   // время); Enter — сброс. Новый WoD — сброс.
-  const { phase, elapsed, reset } = useStopwatch();
+  const { phase, elapsed, reset, toggle } = useStopwatch();
   useEffect(() => {
     reset();
   }, [wod?.id, reset]); // eslint-disable-line react-hooks/exhaustive-deps
