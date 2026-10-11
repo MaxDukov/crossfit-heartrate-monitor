@@ -38,10 +38,10 @@ export default function MainPanel({ variant, entries, wod }: Props) {
       : "var(--mon-text-muted)";
   const phaseHint =
     phase === "idle"
-      ? "Enter — старт"
+      ? "Enter / клик по таймеру — старт"
       : phase === "running"
-      ? "Enter — стоп"
-      : "Финальное время · Enter — сброс";
+      ? "Enter / клик — стоп"
+      : "Финальное время · клик — сброс";
 
   return (
     <div
@@ -100,6 +100,8 @@ export default function MainPanel({ variant, entries, wod }: Props) {
       </span>
 
       <div
+        onClick={toggle}
+        title="Старт / стоп / сброс"
         style={{
           fontVariantNumeric: "tabular-nums",
           fontSize: triFont
@@ -111,6 +113,8 @@ export default function MainPanel({ variant, entries, wod }: Props) {
           letterSpacing: "-0.04em",
           textShadow: phase === "idle" ? "none" : "0 0 60px rgba(22,163,74,0.2)",
           width: "90%",
+          cursor: "pointer",
+          userSelect: "none",
         }}
       >
         {mmss}
