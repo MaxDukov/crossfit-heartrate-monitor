@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../../lib/api";
 import type { WodTemplateItem } from "../../types";
@@ -29,6 +29,7 @@ export default function QuickPick() {
   const [zone, setZone] = useState<FocusZone>("themes");
   const [themeIdx, setThemeIdx] = useState(() => Math.max(0, THEMES.indexOf("full_body")));
   const [cardIdx, setCardIdx] = useState(0);
+  const cardRefs = useRef<Array<HTMLDivElement | null>>([]);
   const navigate = useNavigate();
 
   const load = async (t = theme) => {
@@ -87,6 +88,12 @@ export default function QuickPick() {
     return () => window.removeEventListener("keydown", onKey);
   }, [zone, themeIdx, cardIdx, cards]);
 
+  // Ряд с фокусной карточкой — по центру экрана (скролл вниз/вверх).
+  useEffect(() => {
+    if (zone !== "cards") return;
+    cardRefs.current[cardIdx]?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [zone, cardIdx, cards]);
+
   const themeFocused = (i: number) => zone === "themes" && i === themeIdx;
   const cardFocused = (i: number) => zone === "cards" && i === cardIdx;
 
@@ -142,6 +149,7 @@ export default function QuickPick() {
         {cards.map((c, i) => (
           <div
             key={c.template_id}
+            ref={(el) => { cardRefs.current[i] = el; }}
             className={`bg-white dark:bg-slate-800/50 border rounded-xl p-4 flex flex-col ${
               cardFocused(i)
                 ? `border-emerald-400 ${focusRing}`
