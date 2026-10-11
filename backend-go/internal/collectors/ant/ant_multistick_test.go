@@ -108,7 +108,8 @@ func newMultiEnv(t *testing.T, fs *fakeSticks) *Collector {
 	// конкурентные записи сессий попадают в разные пустые БД
 	// ("no such table: sensors"). Ограничиваем пул одним соединением.
 	d.SetMaxOpenConns(1)
-	return newCollector(d, 8, collectors.Callbacks{}, fs.lister, fs.opener, 50*time.Millisecond)
+	return newCollector(d, 8, collectors.Callbacks{}, fs.lister, fs.opener,
+		50*time.Millisecond, 150*time.Millisecond)
 }
 
 func TestMultiStickTwoSticksHR(t *testing.T) {
@@ -264,5 +265,109 @@ func TestCollectorStopIdempotentWithSessions(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("повторный Stop() не вернулся за 5 с")
+	}
+}
+
+// TestSilenceRestartsSession: сессия жива, данные шли, потом молчание
+// дольше silence — supervisor должен перезапустить сессию (ретрай
+// открытия того же стика).
+func TestSilenceRestartsSession(t *testing.T) {
+	fs := newFakeSticks("s")
+	c := newMultiEnv(t, fs)
+	c.Start()
+	defer c.Stop()
+
+	// Данные пошли — сессия считается живой.
+	fs.sim("s").EmitBroadcast(0, hrExtendedPage(701, 120))
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		var n int
+		_ = c.db.QueryRow(`SELECT COUNT(*) FROM sensors WHERE device_id = 701`).Scan(&n)
+		if n == 1 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	// Тишина дольше silence → рестарт (второе открытие того же стика).
+	deadline = time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if fs.opens_("s") >= 2 {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("сессия не перезапущена после длительного молчания")
+}
+
+// TestSilenceAlertOncePerEpisode: после рестарта по молчанию рестартов
+// больше быть не должно, пока данные не возобновились.
+func TestSilenceAlertOncePerEpisode(t *testing.T) {
+	fs := newFakeSticks("s")
+	c := newMultiEnv(t, fs)
+	c.Start()
+	defer c.Stop()
+
+	fs.sim("s").EmitBroadcast(0, hrExtendedPage(702, 120))
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if fs.opens_("s") >= 2 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if fs.opens_("s") < 2 {
+		t.Fatal("рестарт по молчанию не случился")
+	}
+
+	// Молчание продолжается: несколько тиков — открытий не прибавляется.
+	time.Sleep(400 * time.Millisecond)
+	if got := fs.opens_("s"); got != 2 {
+		t.Fatalf("ожидается один рестарт на эпизод молчания, открытий: %d", got)
+	}
+}
+
+// TestStatusSticksAndData: Status() отражает живые сессии и время
+// последнего HR-пакета.
+func TestStatusSticksAndData(t *testing.T) {
+	fs := newFakeSticks("s")
+	c := newMultiEnv(t, fs)
+	c.Start()
+	defer c.Stop()
+
+	// Сессия стартует асинхронно (первый reconcile в горутине).
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if st := c.Status(); st.SticksOpen == 1 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	st := c.Status()
+	if st.SticksOpen != 1 {
+		t.Fatalf("SticksOpen = %d, хочу 1", st.SticksOpen)
+	}
+	if !st.LastDataAt.IsZero() {
+		t.Fatal("LastDataAt должен быть нулевым до получения данных")
+	}
+	if st.Healthy() != true {
+		t.Fatal("открытый стик = healthy")
+	}
+
+	// Данные → LastDataAt становится свежим.
+	fs.sim("s").EmitBroadcast(0, hrExtendedPage(703, 130))
+	deadline = time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if st := c.Status(); !st.LastDataAt.IsZero() {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	st = c.Status()
+	if st.LastDataAt.IsZero() {
+		t.Fatal("LastDataAt не обновился после HR-пакета")
+	}
+	if age := time.Since(st.LastDataAt); age > 2*time.Second {
+		t.Fatalf("LastDataAt слишком старый: %v", age)
 	}
 }

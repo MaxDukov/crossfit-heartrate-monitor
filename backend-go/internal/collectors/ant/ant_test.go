@@ -79,7 +79,7 @@ func newEnv(t *testing.T) *testEnv {
 			}
 			return easy.NewWithDriver(env.sim)
 		},
-		50*time.Millisecond)
+		50*time.Millisecond, 0)
 	return env
 }
 
@@ -104,7 +104,7 @@ func TestStickSessionRetriedAfterFailure(t *testing.T) {
 			opens.Add(1)
 			return nil, fmt.Errorf("open failed for %q", info.Serial)
 		},
-		50*time.Millisecond)
+		50*time.Millisecond, 0)
 
 	col.Start()
 	defer col.Stop()

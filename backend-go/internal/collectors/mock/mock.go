@@ -57,6 +57,9 @@ func (m *Collector) Stop() {
 	slog.Info("mock collector stopped")
 }
 
+// Status — в mock-режиме физического стика нет (health покажет ant_stick=off).
+func (m *Collector) Status() collectors.Status { return collectors.Status{} }
+
 func (m *Collector) run() {
 	ctx, cancel := context.WithCancel(context.Background())
 	m.stop = cancel

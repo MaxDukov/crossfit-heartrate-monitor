@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/maxdukov/cf/backend-go/internal/collectors"
 	"github.com/maxdukov/cf/backend-go/internal/services"
 )
 
@@ -608,13 +609,34 @@ func (a *App) SetMode(w http.ResponseWriter, r *http.Request) {
 
 // ── Health ────────────────────────────────────────────────────
 
-// Health: GET /api/health — проверка бэкенда и БД.
+// Health: GET /api/health — проверка бэкенда, БД и ANT-приёма.
 func (a *App) Health(w http.ResponseWriter, r *http.Request) {
 	if err := a.DB.Ping(); err != nil {
 		writeJSON(w, 503, map[string]string{"status": "error", "detail": "database unavailable"})
 		return
 	}
-	writeJSON(w, 200, map[string]string{"status": "ok"})
+	resp := map[string]any{"status": "ok"}
+	if a.Mode() != "ant" {
+		resp["ant_stick"] = "off"
+		writeJSON(w, 200, resp)
+		return
+	}
+
+	st := collectors.Status{}
+	if c := a.currentCollector(); c != nil {
+		st = c.Status()
+	}
+	if st.Healthy() {
+		resp["ant_stick"] = "ok"
+	} else {
+		// Громкий сигнал: стиков нет/не открылись — приёма данных не будет.
+		resp["ant_stick"] = "fail"
+	}
+	resp["ant_sticks"] = st.SticksOpen
+	if !st.LastDataAt.IsZero() {
+		resp["ant_last_data_at"] = st.LastDataAt.UTC().Format(time.RFC3339Nano)
+	}
+	writeJSON(w, 200, resp)
 }
 
 // DBStats exposes sql.DB pool counters; used to detect connection leaks.
