@@ -73,7 +73,7 @@ func (p *HRProcessor) OnHRData(deviceID, hr, battery int) {
 	var (
 		athleteID   sql.NullString
 		athleteName sql.NullString
-		maxHr       = 190
+		maxHrDB     sql.NullInt64 // NULL, если атлет не привязан — используем дефолт
 		weightKg    sql.NullFloat64
 		age         sql.NullInt64
 	)
@@ -82,10 +82,15 @@ func (p *HRProcessor) OnHRData(deviceID, hr, battery int) {
 		FROM sensors s
 		LEFT JOIN athletes a ON a.id = s.athlete_id
 		WHERE s.device_id = ?`, deviceID,
-	).Scan(&athleteID, &athleteName, &maxHr, &weightKg, &age)
+	).Scan(&athleteID, &athleteName, &maxHrDB, &weightKg, &age)
 	if err != nil {
 		slog.Error("hr callback: sensor query", "device_id", deviceID, "err", err)
 		return
+	}
+
+	maxHr := 190
+	if maxHrDB.Valid {
+		maxHr = int(maxHrDB.Int64)
 	}
 
 	zone := hrzones.CalcZone(hr, maxHr)
