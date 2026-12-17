@@ -16,3 +16,5 @@ __pycache__/
 # Playwright session artifacts
 .playwright-mcp/
 /*.png
+# Кросс-собранный артефакт для Dockerfile.prebuilt (деплой на pi)
+backend-go/cf-server-prebuilt
