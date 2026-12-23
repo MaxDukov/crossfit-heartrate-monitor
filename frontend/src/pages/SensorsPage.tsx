@@ -1,6 +1,8 @@
 import { useEffect, useState, useCallback } from "react";
 import type { Sensor, Athlete } from "../types";
 import { api } from "../lib/api";
+import { useHrStore } from "../lib/store";
+import PairingDialog from "../components/PairingDialog";
 
 type Tab = "detected" | "assigned";
 
@@ -19,6 +21,9 @@ export default function SensorsPage() {
   const [athletes, setAthletes] = useState<Athlete[]>([]);
   const [assignMap, setAssignMap] = useState<Record<number, string>>({});
   const [tab, setTab] = useState<Tab>("detected");
+  const [pairingOpen, setPairingOpen] = useState(false);
+  const [pairingError, setPairingError] = useState("");
+  const startPairing = useHrStore((s) => s.startPairing);
 
   const load = useCallback(async () => {
     const [s, a] = await Promise.all([api.sensors.list(), api.athletes.list()]);
@@ -55,6 +60,21 @@ export default function SensorsPage() {
   const handleUnignore = async (deviceId: number) => {
     await api.sensors.unignore(deviceId);
     load();
+  };
+
+  const handleStartPairing = async () => {
+    setPairingError("");
+    try {
+      await startPairing();
+      setPairingOpen(true);
+    } catch (e) {
+      setPairingError(e instanceof Error ? e.message : "Не удалось запустить привязку");
+    }
+  };
+
+  const closePairing = () => {
+    setPairingOpen(false);
+    load(); // за окно привязки могли появиться новые датчики
   };
 
   const unassignedAthletes = (currentDeviceId: number) =>
@@ -198,7 +218,21 @@ export default function SensorsPage() {
   return (
     <div className="h-full overflow-y-auto">
       <div className="max-w-3xl mx-auto p-6">
-      <h1 className="text-2xl font-bold mb-4 text-slate-900 dark:text-slate-100">Датчики</h1>
+      <div className="flex items-center justify-between mb-4">
+        <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100">Датчики</h1>
+        <button
+          className="bg-blue-600 hover:bg-blue-500 text-white px-4 py-2 rounded-lg text-sm font-medium"
+          onClick={handleStartPairing}
+        >
+          Привязка новых датчиков
+        </button>
+      </div>
+
+      {pairingError && (
+        <div className="mb-4 text-sm text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-500/30 rounded-lg px-3 py-2">
+          {pairingError}
+        </div>
+      )}
 
       <div className="flex gap-2 mb-6">
         {tabBtn("detected", "Обнаруженные", detected.length)}
@@ -245,6 +279,8 @@ export default function SensorsPage() {
         )}
       </div>
       </div>
+
+      {pairingOpen && <PairingDialog onClose={closePairing} />}
     </div>
   );
 }
