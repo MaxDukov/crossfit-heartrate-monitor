@@ -31,6 +31,14 @@ type NewSensorEvent struct {
 	DeviceID int    `json:"device_id"`
 }
 
+// PairingFoundEvent — WebSocket-событие: датчик найден в режиме
+// привязки (proximity search); hr>0 — живой пульс для опознания.
+type PairingFoundEvent struct {
+	Type     string `json:"type"`
+	DeviceID int    `json:"device_id"`
+	Hr       int    `json:"hr"`
+}
+
 // HRProcessor — обработчик событий ЧСС от коллекторов.
 // Порт _on_hr_data/_on_new_sensor из FastAPI-версии + исправленный
 // дефект: точки hr_readings теперь пишутся в БД (аналитика живая).
@@ -159,6 +167,11 @@ func (p *HRProcessor) OnHRData(deviceID, hr, battery int) {
 // OnNewSensor — callback: новый датчик обнаружен, уведомляем фронтенд.
 func (p *HRProcessor) OnNewSensor(deviceID int) {
 	p.hub.Broadcast(NewSensorEvent{Type: "new_sensor", DeviceID: deviceID})
+}
+
+// OnPairingFound — callback из режима привязки: датчик рядом найден.
+func (p *HRProcessor) OnPairingFound(deviceID, hr int) {
+	p.hub.Broadcast(PairingFoundEvent{Type: "pairing_found", DeviceID: deviceID, Hr: hr})
 }
 
 func nullStrPtr(ns sql.NullString) *string {

@@ -48,6 +48,8 @@ func NewRouter(a *App, frontendDir string) chi.Router {
 		r.Delete("/{device_id}/assign", a.UnassignSensor)
 		r.Post("/{device_id}/ignore", a.IgnoreSensor)
 		r.Post("/{device_id}/unignore", a.UnignoreSensor)
+		r.Post("/pairing/start", a.StartSensorPairing)
+		r.Post("/pairing/stop", a.StopSensorPairing)
 	})
 	r.Route("/api/sessions", func(r chi.Router) {
 		r.Get("/", a.ListSessions)
