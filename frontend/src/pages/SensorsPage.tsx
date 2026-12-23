@@ -62,13 +62,24 @@ export default function SensorsPage() {
     load();
   };
 
+  // Русские тексты для известных ошибок бэкенда (409); неизвестные —
+  // как пришли (текст detail).
+  const PAIRING_ERRORS: Record<string, string> = {
+    "pairing already active": "Привязка уже запущена",
+    "no free channel for pairing":
+      "Нет свободного канала: все 8 каналов заняты датчиками",
+    "pairing available only with ANT+ collector":
+      "Привязка доступна только в режиме ANT+ (сейчас включён демо-режим)",
+  };
+
   const handleStartPairing = async () => {
     setPairingError("");
     try {
       await startPairing();
       setPairingOpen(true);
     } catch (e) {
-      setPairingError(e instanceof Error ? e.message : "Не удалось запустить привязку");
+      const msg = e instanceof Error ? e.message : "";
+      setPairingError(PAIRING_ERRORS[msg] || msg || "Не удалось запустить привязку");
     }
   };
 

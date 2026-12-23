@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/maxdukov/cf/backend-go/internal/collectors"
@@ -42,8 +43,10 @@ type App struct {
 	Cfg config.Config
 
 	// Состояние коллектора (mode switch защищён мьютексом —
-	// исправление гонки из Python-версии).
-	collectorCh chan collectors.Collector
+	// исправление гонки из Python-версии). Под collectorMu: параллельные
+	// читатели (currentCollector) всегда видят актуальный коллектор.
+	collectorMu sync.Mutex
+	collector   collectors.Collector
 	mode        string
 }
 
@@ -54,12 +57,11 @@ func NewApp(cfg config.Config, d *sql.DB, hub *ws.Hub, hr *services.HRProcessor)
 		mode = "mock"
 	}
 	return &App{
-		DB:          d,
-		Hub:         hub,
-		HR:          hr,
-		Cfg:         cfg,
-		collectorCh: make(chan collectors.Collector, 1),
-		mode:        mode,
+		DB:   d,
+		Hub:  hub,
+		HR:   hr,
+		Cfg:  cfg,
+		mode: mode,
 	}
 }
 
@@ -101,25 +103,15 @@ func (a *App) newCollector(mode string) collectors.Collector {
 }
 
 func (a *App) currentCollector() collectors.Collector {
-	select {
-	case c := <-a.collectorCh:
-		select {
-		case a.collectorCh <- c:
-			return c
-		default:
-			return c
-		}
-	default:
-		return nil
-	}
+	a.collectorMu.Lock()
+	defer a.collectorMu.Unlock()
+	return a.collector
 }
 
 func (a *App) setCollector(c collectors.Collector) {
-	select {
-	case <-a.collectorCh:
-	default:
-	}
-	a.collectorCh <- c
+	a.collectorMu.Lock()
+	defer a.collectorMu.Unlock()
+	a.collector = c
 }
 
 func (a *App) stopCollector() {

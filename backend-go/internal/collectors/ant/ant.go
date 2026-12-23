@@ -55,6 +55,11 @@ type Collector struct {
 	sessions map[string]*stickSession
 
 	// Режим привязки (proximity search): одна активная сессия на коллектор.
+	// pairingMu удерживается на время SetProximitySearch (ожидание ACK
+	// стика до ~10 с на стик при подвисшем USB): Start/StopPairing и
+	// graceful shutdown в этом случае блокируются на секунды — принятый
+	// трейдофф (ревью Important #3): операция редкая, на живом стике —
+	// миллисекунды, деградация самовосстанавливается.
 	pairingMu    sync.Mutex
 	pairingOn    bool
 	pairingTimer *time.Timer
