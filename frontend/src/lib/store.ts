@@ -7,17 +7,28 @@ export interface HrPoint {
   hr: number;
 }
 
+// PairingFoundDevice — датчик, найденный в окне привязки (proximity);
+// at — время последнего пакета (для сортировки «свежие сверху»).
+export interface PairingFoundDevice {
+  device_id: number;
+  hr: number;
+  at: number;
+}
+
 interface HrState {
   hrData: Record<number, HrUpdate>;
   hrHistory: Record<number, HrPoint[]>;
   sensors: Sensor[];
   newSensors: number[];
+  pairing: { active: boolean; found: PairingFoundDevice[] };
   ws: WebSocket | null;
   demoMode: boolean;
   connectWs: () => void;
   disconnectWs: () => void;
   fetchSensors: () => Promise<void>;
   dismissNewSensor: (deviceId: number) => void;
+  startPairing: () => Promise<void>;
+  stopPairing: () => Promise<void>;
   initMode: () => Promise<void>;
   toggleDemo: () => Promise<void>;
 }
@@ -29,6 +40,7 @@ export const useHrStore = create<HrState>((set, get) => ({
   hrHistory: {},
   sensors: [],
   newSensors: [],
+  pairing: { active: false, found: [] },
   ws: null,
   demoMode: false,
 
@@ -65,6 +77,23 @@ export const useHrStore = create<HrState>((set, get) => ({
               : [...s.newSensors, msg.device_id],
           }));
         });
+      } else if (msg.type === "pairing_found") {
+        // Окно привязки закрыто — события после стопа не показываем.
+        set((s) => {
+          if (!s.pairing.active) return s;
+          const rest = s.pairing.found.filter(
+            (f) => f.device_id !== msg.device_id,
+          );
+          return {
+            pairing: {
+              active: true,
+              found: [
+                ...rest,
+                { device_id: msg.device_id, hr: msg.hr, at: Date.now() },
+              ],
+            },
+          };
+        });
       }
     };
 
@@ -90,6 +119,21 @@ export const useHrStore = create<HrState>((set, get) => ({
     set((s) => ({
       newSensors: s.newSensors.filter((id) => id !== deviceId),
     }));
+  },
+
+  startPairing: async () => {
+    await api.sensors.pairingStart();
+    set({ pairing: { active: true, found: [] } });
+  },
+
+  stopPairing: async () => {
+    try {
+      await api.sensors.pairingStop();
+    } finally {
+      set((s) => ({ pairing: { ...s.pairing, active: false } }));
+      // Список датчиков мог пополниться за окно привязки.
+      get().fetchSensors().catch(() => {});
+    }
   },
 
   initMode: async () => {

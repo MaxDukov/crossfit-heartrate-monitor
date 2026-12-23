@@ -4,7 +4,12 @@ package handlers
 import (
 	"database/sql"
 	"encoding/json"
+	"log/slog"
 	"net/http"
+	"os"
+	"strconv"
+	"sync"
+	"time"
 
 	"github.com/maxdukov/cf/backend-go/internal/collectors"
 	"github.com/maxdukov/cf/backend-go/internal/collectors/ant"
@@ -14,6 +19,22 @@ import (
 	"github.com/maxdukov/cf/backend-go/internal/ws"
 )
 
+// pairingDuration — длительность окна привязки новых датчиков.
+const pairingDuration = 30 * time.Second
+
+// pairingThreshold читает порог proximity search из CF_PAIRING_PROXIMITY.
+// Валидное значение 1..255 (больше — шире радиус); 0 и мусор → дефолт 1.
+// 0 запрещён: для ANT-стика это «обычный поиск» без ограничения радиуса.
+func pairingThreshold() byte {
+	if v := os.Getenv("CF_PAIRING_PROXIMITY"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 1 && n <= 255 {
+			return byte(n)
+		}
+		slog.Warn("CF_PAIRING_PROXIMITY invalid, using default 1", "value", v)
+	}
+	return 1
+}
+
 // App — общее состояние приложения, доступное обработчикам.
 type App struct {
 	DB  *sql.DB
@@ -22,8 +43,10 @@ type App struct {
 	Cfg config.Config
 
 	// Состояние коллектора (mode switch защищён мьютексом —
-	// исправление гонки из Python-версии).
-	collectorCh chan collectors.Collector
+	// исправление гонки из Python-версии). Под collectorMu: параллельные
+	// читатели (currentCollector) всегда видят актуальный коллектор.
+	collectorMu sync.Mutex
+	collector   collectors.Collector
 	mode        string
 }
 
@@ -34,12 +57,11 @@ func NewApp(cfg config.Config, d *sql.DB, hub *ws.Hub, hr *services.HRProcessor)
 		mode = "mock"
 	}
 	return &App{
-		DB:          d,
-		Hub:         hub,
-		HR:          hr,
-		Cfg:         cfg,
-		collectorCh: make(chan collectors.Collector, 1),
-		mode:        mode,
+		DB:   d,
+		Hub:  hub,
+		HR:   hr,
+		Cfg:  cfg,
+		mode: mode,
 	}
 }
 
@@ -68,9 +90,10 @@ func (a *App) Mode() string { return a.mode }
 
 func (a *App) newCollector(mode string) collectors.Collector {
 	if mode == "ant" {
-		return ant.New(a.DB, 8, collectors.Callbacks{
-			OnHRData:    a.HR.OnHRData,
-			OnNewSensor: a.HR.OnNewSensor,
+		return ant.New(a.DB, 8, pairingThreshold(), collectors.Callbacks{
+			OnHRData:       a.HR.OnHRData,
+			OnNewSensor:    a.HR.OnNewSensor,
+			OnPairingFound: a.HR.OnPairingFound,
 		})
 	}
 	return mock.New(a.DB, collectors.Callbacks{
@@ -80,25 +103,15 @@ func (a *App) newCollector(mode string) collectors.Collector {
 }
 
 func (a *App) currentCollector() collectors.Collector {
-	select {
-	case c := <-a.collectorCh:
-		select {
-		case a.collectorCh <- c:
-			return c
-		default:
-			return c
-		}
-	default:
-		return nil
-	}
+	a.collectorMu.Lock()
+	defer a.collectorMu.Unlock()
+	return a.collector
 }
 
 func (a *App) setCollector(c collectors.Collector) {
-	select {
-	case <-a.collectorCh:
-	default:
-	}
-	a.collectorCh <- c
+	a.collectorMu.Lock()
+	defer a.collectorMu.Unlock()
+	a.collector = c
 }
 
 func (a *App) stopCollector() {

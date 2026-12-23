@@ -43,7 +43,13 @@ export interface NewSensorEvent {
   device_id: number;
 }
 
-export type WsMessage = HrUpdate | NewSensorEvent;
+export interface PairingFoundEvent {
+  type: "pairing_found";
+  device_id: number;
+  hr: number;
+}
+
+export type WsMessage = HrUpdate | NewSensorEvent | PairingFoundEvent;
 
 export interface SessionStats {
   session_id: string;

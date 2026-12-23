@@ -108,7 +108,7 @@ func newMultiEnv(t *testing.T, fs *fakeSticks) *Collector {
 	// конкурентные записи сессий попадают в разные пустые БД
 	// ("no such table: sensors"). Ограничиваем пул одним соединением.
 	d.SetMaxOpenConns(1)
-	return newCollector(d, 8, collectors.Callbacks{}, fs.lister, fs.opener,
+	return newCollector(d, 8, 0, collectors.Callbacks{}, fs.lister, fs.opener,
 		50*time.Millisecond, 150*time.Millisecond)
 }
 

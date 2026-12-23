@@ -10,6 +10,7 @@ package ant
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -29,9 +30,10 @@ const silenceThreshold = 5 * time.Minute
 
 // Collector — фоновый ANT+-коллектор (один или несколько USB-стиков).
 type Collector struct {
-	db         *sql.DB
-	callbacks  collectors.Callbacks
-	maxSensors int
+	db               *sql.DB
+	callbacks        collectors.Callbacks
+	maxSensors       int
+	pairingThreshold byte // порог proximity search для режима привязки
 
 	// stickLister возвращает список подключённых стиков (прод — openant.Sticks,
 	// тесты — фейк). stickOpener строит Node для конкретного стика
@@ -52,6 +54,16 @@ type Collector struct {
 	dedups   map[int]*dedupEntry
 	sessions map[string]*stickSession
 
+	// Режим привязки (proximity search): одна активная сессия на коллектор.
+	// pairingMu удерживается на время SetProximitySearch (ожидание ACK
+	// стика до ~10 с на стик при подвисшем USB): Start/StopPairing и
+	// graceful shutdown в этом случае блокируются на секунды — принятый
+	// трейдофф (ревью Important #3): операция редкая, на живом стике —
+	// миллисекунды, деградация самовосстанавливается.
+	pairingMu    sync.Mutex
+	pairingOn    bool
+	pairingTimer *time.Timer
+
 	stopOnce sync.Once
 	stopCh   chan struct{}
 	done     chan struct{}
@@ -67,18 +79,28 @@ type stickSession struct {
 	key    string // StickInfo.String()
 	cancel context.CancelFunc
 	done   chan struct{}
+
+	// node и heartRates записываются в горутине сессии до close(ready);
+	// pairing-код читает их только после <-ready (happens-before через канал).
+	node       *easy.Node
+	heartRates []*devices.HeartRate
+	ready      chan struct{}
+	// pairingIdx — номер канала, переведённого в proximity-поиск
+	// (-1 — режима нет); читается из колбэков данных.
+	pairingIdx atomic.Int32
 }
 
 // New создаёт ANT+-коллектор с авто-детектом всех стиков
-// (до maxSensors wildcard-каналов на каждом).
-func New(d *sql.DB, maxSensors int, cb collectors.Callbacks) *Collector {
-	return newCollector(d, maxSensors, cb,
+// (до maxSensors wildcard-каналов на каждом) и порогом proximity search
+// pairingThreshold (1..255; 0 у стика означает «обычный поиск»).
+func New(d *sql.DB, maxSensors int, pairingThreshold byte, cb collectors.Callbacks) *Collector {
+	return newCollector(d, maxSensors, pairingThreshold, cb,
 		openant.Sticks,
 		func(info openant.StickInfo) (*easy.Node, error) { return easy.NewStick(info) },
 		10*time.Second, silenceThreshold)
 }
 
-func newCollector(d *sql.DB, maxSensors int, cb collectors.Callbacks,
+func newCollector(d *sql.DB, maxSensors int, pairingThreshold byte, cb collectors.Callbacks,
 	stickLister func() []openant.StickInfo,
 	stickOpener func(openant.StickInfo) (*easy.Node, error),
 	tick time.Duration, silence time.Duration) *Collector {
@@ -92,18 +114,19 @@ func newCollector(d *sql.DB, maxSensors int, cb collectors.Callbacks,
 		silence = silenceThreshold
 	}
 	return &Collector{
-		db:          d,
-		callbacks:   cb,
-		maxSensors:  maxSensors,
-		stickLister: stickLister,
-		stickOpener: stickOpener,
-		tick:        tick,
-		silence:     silence,
-		knownIDs:    make(map[int]bool),
-		dedups:      make(map[int]*dedupEntry),
-		sessions:    make(map[string]*stickSession),
-		stopCh:      make(chan struct{}),
-		done:        make(chan struct{}),
+		db:               d,
+		callbacks:        cb,
+		maxSensors:       maxSensors,
+		pairingThreshold: pairingThreshold,
+		stickLister:      stickLister,
+		stickOpener:      stickOpener,
+		tick:             tick,
+		silence:          silence,
+		knownIDs:         make(map[int]bool),
+		dedups:           make(map[int]*dedupEntry),
+		sessions:         make(map[string]*stickSession),
+		stopCh:           make(chan struct{}),
+		done:             make(chan struct{}),
 	}
 }
 
@@ -115,6 +138,7 @@ func (c *Collector) Start() {
 
 // Stop останавливает supervisor и все сессии (idempotent).
 func (c *Collector) Stop() {
+	c.StopPairing() // погасить proximity-режим до отмены сессий
 	c.stopOnce.Do(func() { close(c.stopCh) })
 	<-c.done
 	slog.Info("ANT+ collector stopped")
@@ -177,11 +201,12 @@ func (c *Collector) reconcileSticks() {
 // startStickLocked запускает сессию стика. Вызывающий держит c.mu.
 func (c *Collector) startStickLocked(key string, info openant.StickInfo) *stickSession {
 	ctx, cancel := context.WithCancel(context.Background())
-	sess := &stickSession{key: key, cancel: cancel, done: make(chan struct{})}
+	sess := &stickSession{key: key, cancel: cancel, done: make(chan struct{}), ready: make(chan struct{})}
+	sess.pairingIdx.Store(-1)
 	slog.Info("stick added", "stick", key)
 	go func() {
 		defer close(sess.done)
-		if err := c.stickSession(ctx, info); err != nil {
+		if err := c.runStick(ctx, info, sess); err != nil {
 			// Восстановление внутри Node.Run (auto-reconnect); если сессия
 			// всё же завершилась (ошибка открытия, каналов или Run вернулся) —
 			// следующий тик reconcileSticks вычистит мёртвую запись
@@ -272,23 +297,26 @@ func (c *Collector) Status() collectors.Status {
 	return st
 }
 
-// stickSession — один жизненный цикл Node: подключение, каналы, диспетчер.
+// runStick — один жизненный цикл Node: подключение, каналы, диспетчер.
 // node.Run блокируется до отмены ctx; сбои стика восстанавливает
 // auto-reconnect внутри Node (openant-go v0.1.2).
-func (c *Collector) stickSession(ctx context.Context, info openant.StickInfo) error {
+func (c *Collector) runStick(ctx context.Context, info openant.StickInfo, sess *stickSession) error {
 	node, err := c.stickOpener(info)
 	if err != nil {
 		return err
 	}
 	defer node.Stop()
+	sess.node = node
 
 	if err := node.SetNetworkKey(0x00, devices.ANTPLUS_NETWORK_KEY); err != nil {
 		return err
 	}
 
-	if err := c.setupChannels(node); err != nil {
+	if err := c.setupChannels(node, sess); err != nil {
 		return err
 	}
+	// Каналы готовы: pairing-код может читать sess.node/sess.heartRates.
+	close(sess.ready)
 
 	runDone := make(chan struct{})
 	go func() {
@@ -308,13 +336,17 @@ func (c *Collector) stickSession(ctx context.Context, info openant.StickInfo) er
 	return nil
 }
 
-// setupChannels назначает maxSensors wildcard-каналов HR на Node.
-func (c *Collector) setupChannels(node *easy.Node) error {
+// setupChannels назначает maxSensors wildcard-каналов HR на Node и
+// запоминает их в сессии (для pairing-режима). Порядок создания каналов
+// соответствует их ID на стике.
+func (c *Collector) setupChannels(node *easy.Node, sess *stickSession) error {
 	for i := 0; i < c.maxSensors; i++ {
 		hr, err := devices.NewHeartRate(node, 0 /* wildcard */, 0)
 		if err != nil {
 			return err
 		}
+		sess.heartRates = append(sess.heartRates, hr)
+		idx := i
 
 		hr.OnFound = func() {
 			deviceID := hr.DeviceID // реальный ID после wildcard-поиска
@@ -367,6 +399,12 @@ func (c *Collector) setupChannels(node *easy.Node) error {
 			if c.callbacks.OnHRData != nil {
 				c.callbacks.OnHRData(hr.DeviceID, hrVal, d.BatteryPercentage)
 			}
+
+			// Роутинг в режим привязки: событие шлёт только канал,
+			// находящийся в proximity-поиске.
+			if sess.pairingIdx.Load() == int32(idx) && c.callbacks.OnPairingFound != nil {
+				c.callbacks.OnPairingFound(hr.DeviceID, hrVal)
+			}
 		}
 	}
 	return nil
@@ -378,4 +416,111 @@ func (c *Collector) markDataReceived() {
 	if c.silenceAlerted.CompareAndSwap(true, false) {
 		slog.Info("ANT+ data resumed after silence")
 	}
+}
+
+// StartPairing переводит по одному свободному wildcard-каналу на каждом
+// стике в proximity-поиск (порог pairingThreshold) на duration; по
+// истечении — авто-стоп. Обычный скан остальных каналов не прерывается.
+// Ошибки: «pairing already active» при активной сессии; «no free channel»,
+// если все каналы уже заняты датчиками (или стики ещё не готовы).
+func (c *Collector) StartPairing(duration time.Duration) error {
+	c.pairingMu.Lock()
+	defer c.pairingMu.Unlock()
+	if c.pairingOn {
+		return errors.New("pairing already active")
+	}
+
+	started := 0
+	for _, sess := range c.liveSessions() {
+		ok, err := sess.startPairing(c.pairingThreshold)
+		if err != nil {
+			slog.Warn("pairing: channel setup failed", "stick", sess.key, "err", err)
+			continue
+		}
+		if ok {
+			started++
+		}
+	}
+	if started == 0 {
+		return errors.New("no free channel for pairing")
+	}
+	c.pairingOn = true
+	c.pairingTimer = time.AfterFunc(duration, c.StopPairing)
+	slog.Info("pairing session started",
+		"threshold", c.pairingThreshold, "channels", started, "duration", duration)
+	return nil
+}
+
+// StopPairing досрочно гасит сессию привязки: сбрасывает таймер,
+// возвращает каналы в обычный поиск. Идемпотентен.
+func (c *Collector) StopPairing() {
+	c.pairingMu.Lock()
+	defer c.pairingMu.Unlock()
+	if c.pairingTimer != nil {
+		c.pairingTimer.Stop()
+	}
+	if !c.pairingOn {
+		return
+	}
+	c.pairingOn = false
+	for _, sess := range c.liveSessions() {
+		idx := sess.pairingIdx.Swap(-1)
+		if idx < 0 {
+			continue
+		}
+		if ch := sess.node.Channel(byte(idx)); ch != nil {
+			if err := ch.SetProximitySearch(0); err != nil {
+				slog.Warn("pairing: proximity off failed", "stick", sess.key, "err", err)
+			}
+		}
+	}
+	slog.Info("pairing session stopped")
+}
+
+// liveSessions — снимок живых (не завершённых и с готовыми каналами)
+// сессий. Вызывающий НЕ держит c.mu; для pairing-кода чтение
+// sess.node/sess.heartRates безопасно после <-ready.
+func (c *Collector) liveSessions() []*stickSession {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]*stickSession, 0, len(c.sessions))
+	for _, sess := range c.sessions {
+		select {
+		case <-sess.done: // сессия завершилась — пропустить
+		default:
+			select {
+			case <-sess.ready:
+				out = append(out, sess)
+			default: // каналы ещё настраиваются — пропустить
+			}
+		}
+	}
+	return out
+}
+
+// startPairing переводит первый свободный (не acquired) канал сессии в
+// proximity-поиск. Возвращает false, если свободного канала нет.
+func (s *stickSession) startPairing(threshold byte) (bool, error) {
+	select {
+	case <-s.ready:
+	default:
+		return false, nil // каналы сессии ещё настраиваются
+	}
+	for i, hr := range s.heartRates {
+		if hr.Found() {
+			continue
+		}
+		ch := s.node.Channel(byte(i))
+		if ch == nil {
+			continue
+		}
+		if err := ch.SetProximitySearch(threshold); err != nil {
+			return false, err
+		}
+		s.pairingIdx.Store(int32(i))
+		slog.Info("pairing: proximity search on",
+			"stick", s.key, "channel", i, "threshold", threshold)
+		return true, nil
+	}
+	return false, nil
 }

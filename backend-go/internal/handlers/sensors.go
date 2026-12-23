@@ -3,6 +3,8 @@ package handlers
 import (
 	"database/sql"
 	"net/http"
+
+	"github.com/maxdukov/cf/backend-go/internal/collectors"
 )
 
 // ── Sensors: список, привязка/отвязка, игнорирование ──────────
@@ -199,4 +201,29 @@ func (a *App) UnignoreSensor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, row.toJSON(a))
+}
+
+// StartSensorPairing: POST /api/sensors/pairing/start — окно привязки
+// новых датчиков (proximity search, pairingDuration). Только ANT-коллектор;
+// mock и занятые каналы → 409.
+func (a *App) StartSensorPairing(w http.ResponseWriter, r *http.Request) {
+	pc, ok := a.currentCollector().(collectors.PairingController)
+	if !ok {
+		httpError(w, 409, "pairing available only with ANT+ collector")
+		return
+	}
+	if err := pc.StartPairing(pairingDuration); err != nil {
+		httpError(w, 409, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"status": "started", "duration_sec": int(pairingDuration.Seconds())})
+}
+
+// StopSensorPairing: POST /api/sensors/pairing/stop — досрочный стоп окна
+// привязки. Идемпотентен: всегда 200, даже если режима не было.
+func (a *App) StopSensorPairing(w http.ResponseWriter, r *http.Request) {
+	if pc, ok := a.currentCollector().(collectors.PairingController); ok {
+		pc.StopPairing()
+	}
+	writeJSON(w, 200, map[string]any{"status": "stopped"})
 }

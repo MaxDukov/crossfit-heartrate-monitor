@@ -17,6 +17,20 @@ type Callbacks struct {
 	OnHRData func(deviceID int, hr int, battery int)
 	// OnNewSensor вызывается при обнаружении нового датчика.
 	OnNewSensor func(deviceID int)
+	// OnPairingFound вызывается при находке датчика в режиме привязки
+	// (proximity search): только датчики рядом с консолью.
+	OnPairingFound func(deviceID int, hr int)
+}
+
+// PairingController — опциональное расширение Collector: управляемый
+// режим привязки новых датчиков. Реализует только ant-коллектор;
+// mock не поддерживает (handlers обрабатывают отсутствие через 409).
+type PairingController interface {
+	// StartPairing переводит свободные каналы в proximity-поиск на
+	// duration; по истечении — авто-стоп.
+	StartPairing(duration time.Duration) error
+	// StopPairing досрочно гасит сессию привязки (идемпотентен).
+	StopPairing()
 }
 
 // Collector — источник ЧСС-данных. Реализации: mock, ant (ANT+ USB-стик).

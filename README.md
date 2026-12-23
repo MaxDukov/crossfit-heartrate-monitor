@@ -61,7 +61,7 @@ cf/
 ├── backend-go/            # ★ актуальный бэкенд (Go) — см. его README
 │   ├── cmd/server/        # точка входа (chi, graceful shutdown)
 │   └── internal/
-│       ├── handlers/      # 55 REST-эндпоинтов, WebSocket hub
+│       ├── handlers/      # 57 REST-эндпоинтов, WebSocket hub
 │       ├── services/      # HR-процессор, генератор WoD, циклы, результаты
 │       ├── db/            # SQLite: миграции, seed, tombstones
 │       ├── collectors/    # ant (ANT+ USB) | mock (CF_DEV_MODE=1)
@@ -76,7 +76,7 @@ cf/
 | Группа | Эндпоинты | Назначение |
 |--------|-----------|------------|
 | athletes | 4 | CRUD спортсменов (max HR, вес, возраст) |
-| sensors | 5 | привязка/игнорирование ANT+ датчиков |
+| sensors | 7 | привязка/игнорирование ANT+ датчиков, привязка новых (proximity) |
 | sessions | 6 | старт/финиш сессии, состав, стрик-аналитика |
 | analytics | 2 | статистика и история по атлету |
 | wods | 11 | генерация, шаблоны (CRUD/архив/restore), активный WoD |
