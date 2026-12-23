@@ -11,18 +11,20 @@ import os
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "backend"))
 
-from app.data.equipment import EQUIPMENT_SEED
-from app.data.movements import MOVEMENTS_SEED
-from app.data.wod_templates import WOD_TEMPLATES_SEED
+from app.data.equipment import EQUIPMENT_SEED  # pylint: disable=wrong-import-position
+from app.data.movements import MOVEMENTS_SEED  # pylint: disable=wrong-import-position
+from app.data.wod_templates import WOD_TEMPLATES_SEED  # pylint: disable=wrong-import-position
 
 
 def go_str(s):
+    """Экранирует значение в Go-строковый литерал (None → пустая строка)."""
     if s is None:
         return ""
     return '"' + str(s).replace('\\', '\\\\').replace('"', '\\"') + '"'
 
 
 def gen_equipment():
+    """Генерирует equipment_gen.go из EQUIPMENT_SEED."""
     lines = []
     lines.append("package data")
     lines.append("")
@@ -30,14 +32,15 @@ def gen_equipment():
     lines.append("var EquipmentSeed = []EquipmentItem{")
     for item in EQUIPMENT_SEED:
         lines.append(
-            "\t{Key: %s, Name: %s, Category: %s, Icon: %s},"
-            % (go_str(item["key"]), go_str(item["name"]), go_str(item["category"]), go_str(item["icon"]))
+            f"\t{{Key: {go_str(item['key'])}, Name: {go_str(item['name'])}, "
+            f"Category: {go_str(item['category'])}, Icon: {go_str(item['icon'])}}},"
         )
     lines.append("}")
     return "\n".join(lines) + "\n"
 
 
 def gen_movements():
+    """Генерирует movements_gen.go из MOVEMENTS_SEED."""
     lines = []
     lines.append("package data")
     lines.append("")
@@ -47,45 +50,53 @@ def gen_movements():
         themes = ", ".join(go_str(t) for t in mv.get("themes", []))
         equip = ", ".join(go_str(k) for k in mv.get("equipment_keys", []))
         lines.append(
-            "\t{Key: %s, Name: %s, Modality: %s, MuscleGroup: %s, Themes: []string{%s}, EquipmentKeys: []string{%s}, Difficulty: %s, ScalingBeginner: %s, ScalingIntermediate: %s},"
-            % (
-                go_str(mv["key"]), go_str(mv["name"]), go_str(mv["modality"]),
-                go_str(mv["muscle_group"]), themes, equip, go_str(mv["difficulty"]),
-                go_str(mv.get("scaling_beginner", "")), go_str(mv.get("scaling_intermediate", "")),
-            )
+            f"\t{{Key: {go_str(mv['key'])}, Name: {go_str(mv['name'])}, "
+            f"Modality: {go_str(mv['modality'])}, MuscleGroup: {go_str(mv['muscle_group'])}, "
+            f"Themes: []string{{{themes}}}, EquipmentKeys: []string{{{equip}}}, "
+            f"Difficulty: {go_str(mv['difficulty'])}, "
+            f"ScalingBeginner: {go_str(mv.get('scaling_beginner', ''))}, "
+            f"ScalingIntermediate: {go_str(mv.get('scaling_intermediate', ''))}}},"
         )
     lines.append("}")
     return "\n".join(lines) + "\n"
 
 
 def gen_wod_templates():
+    """Генерирует wod_templates_gen.go из WOD_TEMPLATES_SEED."""
     lines = []
     lines.append("package data")
     lines.append("")
-    lines.append("// WodTemplatesSeed — шаблоны тренировок (сгенерировано из app/data/wod_templates.py).")
+    lines.append(
+        "// WodTemplatesSeed — шаблоны тренировок "
+        "(сгенерировано из app/data/wod_templates.py)."
+    )
     lines.append("var WodTemplatesSeed = []WodTemplateItem{")
     for tpl in WOD_TEMPLATES_SEED:
         lines.append("\t{")
-        lines.append("\t\tName: %s, Format: %s, DurationMin: %d, Intensity: %s, Theme: %s, IsBenchmark: %s," % (
-            go_str(tpl["name"]), go_str(tpl["format"]), tpl["duration_min"],
-            go_str(tpl["intensity"]), go_str(tpl["theme"]),
-            "true" if tpl["is_benchmark"] else "false",
-        ))
+        benchmark = "true" if tpl["is_benchmark"] else "false"
+        lines.append(
+            f"\t\tName: {go_str(tpl['name'])}, Format: {go_str(tpl['format'])}, "
+            f"DurationMin: {tpl['duration_min']}, Intensity: {go_str(tpl['intensity'])}, "
+            f"Theme: {go_str(tpl['theme'])}, IsBenchmark: {benchmark},"
+        )
         desc = tpl.get("description")
         if desc:
-            lines.append("\t\tDescription: %s," % go_str(desc))
+            lines.append(f"\t\tDescription: {go_str(desc)},")
         lines.append("\t\tMovements: []WodTemplateMovementItem{")
         for m in tpl.get("movements", []):
-            parts = ["\t\t\t{MovementKey: %s, MovementName: %s" % (go_str(m["movement_key"]), go_str(m["movement_name"]))]
+            parts = [
+                f"\t\t\t{{MovementKey: {go_str(m['movement_key'])}, "
+                f"MovementName: {go_str(m['movement_name'])}"
+            ]
             if m.get("reps") is not None:
-                parts.append("Reps: intPtr(%d)" % m["reps"])
+                parts.append(f"Reps: intPtr({m['reps']})")
             if m.get("weight_male") is not None:
-                parts.append("WeightMale: intPtr(%d)" % m["weight_male"])
+                parts.append(f"WeightMale: intPtr({m['weight_male']})")
             if m.get("weight_female") is not None:
-                parts.append("WeightFemale: intPtr(%d)" % m["weight_female"])
-            parts.append("SortOrder: %d" % m.get("sort_order", 0))
+                parts.append(f"WeightFemale: intPtr({m['weight_female']})")
+            parts.append(f"SortOrder: {m.get('sort_order', 0)}")
             if m.get("rounds_note"):
-                parts.append("RoundsNote: %s" % go_str(m["rounds_note"]))
+                parts.append(f"RoundsNote: {go_str(m['rounds_note'])}")
             lines.append("\t\t\t" + ", ".join(parts) + "},")
         lines.append("\t\t},")
         lines.append("\t},")
@@ -94,6 +105,7 @@ def gen_wod_templates():
 
 
 def main():
+    """Перезаписывает сгенерированные Go-файлы в internal/data."""
     out_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "internal", "data")
     os.makedirs(out_dir, exist_ok=True)
 
