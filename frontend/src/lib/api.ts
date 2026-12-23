@@ -57,6 +57,15 @@ export const api = {
       request<Sensor>(`/sensors/${deviceId}/ignore`, { method: "POST" }),
     unignore: (deviceId: number) =>
       request<Sensor>(`/sensors/${deviceId}/unignore`, { method: "POST" }),
+    pairingStart: () =>
+      request<{ status: string; duration_sec: number }>(
+        "/sensors/pairing/start",
+        { method: "POST" },
+      ),
+    pairingStop: () =>
+      request<{ status: string }>("/sensors/pairing/stop", {
+        method: "POST",
+      }),
   },
   sessions: {
     list: () => request<Session[]>("/sessions"),
