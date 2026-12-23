@@ -92,7 +92,6 @@ crossfit-heartrate-monitor/
 │   ├── cmd/server/       # точка входа
 │   └── internal/         # handlers, services, db, collectors
 ├── frontend/             # React SPA (Vite + TypeScript + Tailwind)
-├── ant_hr_monitor.py     # CLI-прототип (reference)
 ├── docker-compose.yml    # продакшн: backend-go + nginx-фронт
 ├── docs/                 # design docs, roadmap, UI-макеты
 └── tests (в пакетах go)  # go test ./...

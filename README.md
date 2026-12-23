@@ -65,9 +65,8 @@ cf/
 │       ├── services/      # HR-процессор, генератор WoD, циклы, результаты
 │       ├── db/            # SQLite: миграции, seed, tombstones
 │       ├── collectors/    # ant (ANT+ USB) | mock (CF_DEV_MODE=1)
-│       └── data/          # справочники (генерируются tools/gen_seed.py)
+│       └── data/          # справочники (инвентарь, движения, WoD-шаблоны)
 ├── frontend/              # React SPA: монитор, /wod, история, аналитика, настройки
-├── ant_hr_monitor.py      # CLI-прототип (reference)
 ├── docker-compose.yml     # продакшн: backend-go + nginx-фронт
 └── docs/design/           # roadmap, анализ конкурентов, UI-макеты (docs/design/UI/README.md)
 ```

@@ -49,7 +49,6 @@ internal/hrzones/    — пульсовые зоны, калории (форму
 internal/collectors/ — интерфейс Collector + mock-генератор
 internal/handlers/   — REST API (athletes/sensors/sessions/...)
 internal/services/   — HR-процессор, генератор WoD
-tools/gen_seed.py   — конвертер сидов из Python (регенерация)
 migrations docs      — см. internal/db/db.go (Migrate)
 ```
 

@@ -7,6 +7,15 @@
 
 ---
 
+## [Unreleased]
+
+### Удалено
+- Python и pylint из репозитория: `ant_hr_monitor.py` (CLI-прототип, reference),
+  `backend-go/tools/gen_seed.py` (генератор сидов, мёртв после удаления
+  FastAPI-бэкенда — `36091ab`), `.pylintrc`, workflow `pylint.yml`,
+  правило линтинга в AGENTS.md. CI остаётся: Go (vet/test/build) + Frontend
+  (tsc/eslint/build) + CodeQL.
+
 ## [0.4.0] — 2026-10-11
 
 ### Добавлено
