@@ -71,7 +71,7 @@ func newEnv(t *testing.T) *testEnv {
 
 	env := &testEnv{d: d}
 	env.sim = anttest.NewSimDriver()
-	env.collector = newCollector(d, 8, collectorsCallbacks(env),
+	env.collector = newCollector(d, 8, 0, collectorsCallbacks(env),
 		func() []openant.StickInfo { return []openant.StickInfo{{Serial: "sim", Product: "usb2"}} },
 		func(info openant.StickInfo) (*easy.Node, error) {
 			if info.Serial != "sim" {
@@ -96,7 +96,7 @@ func TestStickSessionRetriedAfterFailure(t *testing.T) {
 	}
 
 	var opens atomic.Int32
-	col := newCollector(d, 8, collectors.Callbacks{},
+	col := newCollector(d, 8, 0, collectors.Callbacks{},
 		func() []openant.StickInfo {
 			return []openant.StickInfo{{Serial: "bad", Product: "usb2"}}
 		},

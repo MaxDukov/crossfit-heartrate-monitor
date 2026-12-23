@@ -68,7 +68,7 @@ func (a *App) Mode() string { return a.mode }
 
 func (a *App) newCollector(mode string) collectors.Collector {
 	if mode == "ant" {
-		return ant.New(a.DB, 8, collectors.Callbacks{
+		return ant.New(a.DB, 8, 1, collectors.Callbacks{
 			OnHRData:    a.HR.OnHRData,
 			OnNewSensor: a.HR.OnNewSensor,
 		})
